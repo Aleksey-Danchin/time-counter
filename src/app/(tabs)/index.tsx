@@ -5,6 +5,7 @@ import { Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 
 import { DayHeader } from '$components/ticket/DayHeader';
 import { TicketListItem } from '$components/ticket/TicketListItem';
+import { TimerRestoreBanner } from '$components/TimerRestoreBanner';
 import { loadTagsForTicketIds, ticketsLiveSelect } from '$db/tickets';
 import { groupTicketsByDay } from '$lib/tickets.utils';
 
@@ -24,6 +25,7 @@ export default function TicketsScreen() {
 
   return (
     <View style={styles.screen}>
+      <TimerRestoreBanner />
       {sections.length === 0 ? (
         <View style={styles.empty}>
           <Text style={styles.emptyTitle}>Тикетов пока нет</Text>

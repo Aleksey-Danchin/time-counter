@@ -1,0 +1,1 @@
+ALTER TABLE `active_timer` ADD `ticket_id` text NOT NULL REFERENCES tickets(id);

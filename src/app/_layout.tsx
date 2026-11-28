@@ -47,6 +47,13 @@ export default function RootLayout() {
           title: 'Тикет',
         }}
       />
+      <Stack.Screen
+        name="ticket/stop"
+        options={{
+          presentation: 'modal',
+          title: 'Остановка таймера',
+        }}
+      />
     </Stack>
   );
 }

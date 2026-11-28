@@ -1,7 +1,7 @@
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 
+import { accountingDateFromStart, nowUtcMs } from '$lib/dates.utils';
 import { newId } from '$lib/id.utils';
-import { nowUtcMs } from '$lib/dates.utils';
 import {
   resolveAccountingDate,
   type TicketDraft,
@@ -10,6 +10,9 @@ import {
 import { db } from './client';
 import { ensureTagIds } from './tags';
 import { tags, ticketTags, tickets } from './schema';
+
+/** Черновик таймера: start задан, finish ещё нет — не показываем в списке и отчётах. */
+const notTimerDraft = or(isNull(tickets.start), isNotNull(tickets.finish));
 
 export type TicketRow = typeof tickets.$inferSelect;
 export type TagSummary = { id: string; name: string };
@@ -86,7 +89,7 @@ export function listTicketsWithTags(): TicketWithTags[] {
   const rows = db
     .select()
     .from(tickets)
-    .where(isNull(tickets.deletedAt))
+    .where(and(isNull(tickets.deletedAt), notTimerDraft))
     .orderBy(desc(tickets.accountingDate), desc(tickets.createdAt))
     .all();
 
@@ -95,6 +98,100 @@ export function listTicketsWithTags(): TicketWithTags[] {
     ...row,
     tags: tagsByTicket.get(row.id) ?? [],
   }));
+}
+
+export type DraftTicketUpdate = {
+  title?: string | null;
+  description?: string | null;
+  tagIds?: string[];
+};
+
+/**
+ * Черновик при старте таймера: минуты = 0, finish = null, тег `no tag` по умолчанию.
+ * Полная валидация учтённого времени не применяется.
+ */
+export function createDraftTicket(start: number): TicketWithTags {
+  const tagIds = ensureTagIds([]);
+  const now = nowUtcMs();
+  const id = newId();
+  const accountingDate = accountingDateFromStart(start);
+
+  db.transaction((tx) => {
+    tx.insert(tickets)
+      .values({
+        id,
+        title: null,
+        description: null,
+        accountingMinutes: 0,
+        accountingDate,
+        start,
+        finish: null,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      })
+      .run();
+
+    tx.insert(ticketTags)
+      .values(tagIds.map((tagId) => ({ ticketId: id, tagId })))
+      .run();
+  });
+
+  const created = getTicket(id);
+  if (!created) {
+    throw new Error('Failed to read created draft ticket');
+  }
+  return created;
+}
+
+/** Обновление полей черновика таймера (без финиша и учтённых минут). */
+export function updateDraftTicket(id: string, update: DraftTicketUpdate): TicketWithTags {
+  const existing = getTicket(id);
+  if (!existing) {
+    throw new Error(`Ticket not found: ${id}`);
+  }
+  if (existing.start == null || existing.finish != null) {
+    throw new Error(`Ticket is not a timer draft: ${id}`);
+  }
+
+  const title =
+    update.title !== undefined
+      ? update.title?.trim()
+        ? update.title.trim()
+        : null
+      : existing.title;
+  const description =
+    update.description !== undefined
+      ? update.description?.trim()
+        ? update.description.trim()
+        : null
+      : existing.description;
+  const tagIds = update.tagIds !== undefined ? ensureTagIds(update.tagIds) : null;
+  const now = nowUtcMs();
+
+  db.transaction((tx) => {
+    tx.update(tickets)
+      .set({
+        title,
+        description,
+        updatedAt: now,
+      })
+      .where(eq(tickets.id, id))
+      .run();
+
+    if (tagIds != null) {
+      tx.delete(ticketTags).where(eq(ticketTags.ticketId, id)).run();
+      tx.insert(ticketTags)
+        .values(tagIds.map((tagId) => ({ ticketId: id, tagId })))
+        .run();
+    }
+  });
+
+  const updated = getTicket(id);
+  if (!updated) {
+    throw new Error('Failed to read updated draft ticket');
+  }
+  return updated;
 }
 
 export function getTicket(id: string): TicketWithTags | null {
@@ -192,11 +289,11 @@ export function softDeleteTicket(id: string): void {
     .run();
 }
 
-/** Запрос для useLiveQuery: только неудаленные тикеты. */
+/** Запрос для useLiveQuery: неудаленные тикеты без черновика таймера. */
 export function ticketsLiveSelect() {
   return db
     .select()
     .from(tickets)
-    .where(isNull(tickets.deletedAt))
+    .where(and(isNull(tickets.deletedAt), notTimerDraft))
     .orderBy(desc(tickets.accountingDate), desc(tickets.createdAt));
 }

@@ -51,8 +51,12 @@ export const ticketTags = sqliteTable(
 /**
  * Состояние активного таймера. Одна строка с фиксированным id = 1.
  * Время считается от `startedAt`, а не от таймера в памяти.
+ * `ticketId` — черновик тикета, созданный при старте (см. DECISIONS п. 45).
  */
 export const activeTimer = sqliteTable('active_timer', {
   id: integer('id').primaryKey(),
   startedAt: integer('started_at').notNull(),
+  ticketId: text('ticket_id')
+    .notNull()
+    .references(() => tickets.id, { onDelete: 'cascade' }),
 });

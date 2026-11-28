@@ -23,11 +23,13 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { cancelTimer, completeTimerTicket } from '$db/activeTimer';
 import { findOrCreateTag, listActiveTags, type TagRow } from '$db/tags';
 import {
   createTicket,
   getTicket,
   softDeleteTicket,
+  updateDraftTicket,
   updateTicket,
   type TicketWithTags,
 } from '$db/tickets';
@@ -50,10 +52,17 @@ import {
   type TicketValidationError,
 } from '$lib/tickets.utils';
 
+export type TicketFormVariant = 'default' | 'timer-draft' | 'timer-stop';
+
 type TicketFormProps = {
   ticketId?: string;
+  /** `timer-draft` — правка черновика на ходу; `timer-stop` — экран остановки. */
+  variant?: TicketFormVariant;
+  /** Для `timer-stop`: момент финиша (по умолчанию сейчас). */
+  initialFinish?: number;
   onSaved: () => void;
   onDeleted?: () => void;
+  onCancelled?: () => void;
 };
 
 type PickerTarget = 'startDate' | 'startTime' | 'finishDate' | 'finishTime' | 'date';
@@ -117,27 +126,59 @@ function mergeDateAndTime(datePart: Date, timePart: Date): Date {
   return merged;
 }
 
-export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
+export function TicketForm({
+  ticketId,
+  variant = 'default',
+  initialFinish,
+  onSaved,
+  onDeleted,
+  onCancelled,
+}: TicketFormProps) {
   const existing = ticketId ? getTicket(ticketId) : null;
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const carouselRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const tagFieldFocusedRef = useRef(false);
+  const isTimerDraft = variant === 'timer-draft';
+  const isTimerStop = variant === 'timer-stop';
+  const isTimerFlow = isTimerDraft || isTimerStop;
 
-  const [mode, setMode] = useState<TicketMode>(() => (existing ? ticketToMode(existing) : 'date'));
+  const [mode, setMode] = useState<TicketMode>(() => {
+    if (isTimerFlow) {
+      return 'interval';
+    }
+    return existing ? ticketToMode(existing) : 'date';
+  });
   const [carouselWidth, setCarouselWidth] = useState(0);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [title, setTitle] = useState(existing?.title ?? '');
   const [description, setDescription] = useState(existing?.description ?? '');
   const [start, setStart] = useState<number | null>(() => existing?.start ?? null);
-  const [finish, setFinish] = useState<number | null>(() => existing?.finish ?? null);
+  const [finish, setFinish] = useState<number | null>(() => {
+    if (isTimerStop) {
+      return initialFinish ?? Date.now();
+    }
+    if (isTimerDraft) {
+      return null;
+    }
+    return existing?.finish ?? null;
+  });
   const [accountingDate, setAccountingDate] = useState(
     () => existing?.accountingDate ?? toAccountingDate(new Date()),
   );
-  const [minutesText, setMinutesText] = useState(() =>
-    existing ? formatMinutes(existing.accountingMinutes) : '',
-  );
+  const [minutesText, setMinutesText] = useState(() => {
+    if (isTimerDraft) {
+      return '';
+    }
+    if (isTimerStop) {
+      const finishMs = initialFinish ?? Date.now();
+      const startMs = existing?.start ?? finishMs;
+      const phys = physicalMinutes(startMs, finishMs);
+      return phys != null ? formatMinutes(phys) : '';
+    }
+    return existing ? formatMinutes(existing.accountingMinutes) : '';
+  });
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>(
     () => existing?.tags.map((tag) => tag.id) ?? [],
   );
@@ -339,6 +380,29 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
   }
 
   function handleSave() {
+    setMenuOpen(false);
+
+    if (isTimerDraft) {
+      if (!ticketId) {
+        return;
+      }
+      setSaving(true);
+      try {
+        updateDraftTicket(ticketId, {
+          title,
+          description,
+          tagIds: selectedTagIds,
+        });
+        onSaved();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Не удалось сохранить черновик';
+        Alert.alert('Ошибка', message);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     const draft = {
       mode,
       title,
@@ -353,14 +417,17 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
     const validationErrors = validateTicketDraft(draft);
     if (validationErrors.length > 0) {
       setErrors(validationErrors.map((code) => ERROR_LABELS[code]));
-      setMenuOpen(false);
       return;
     }
 
     setSaving(true);
-    setMenuOpen(false);
     try {
-      if (ticketId) {
+      if (isTimerStop) {
+        if (!ticketId) {
+          throw new Error('Нет черновика таймера');
+        }
+        completeTimerTicket(ticketId, draft);
+      } else if (ticketId) {
         updateTicket(ticketId, draft);
       } else {
         createTicket(draft);
@@ -375,7 +442,7 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
   }
 
   function handleDelete() {
-    if (!ticketId) {
+    if (!ticketId || isTimerFlow) {
       return;
     }
     setMenuOpen(false);
@@ -387,6 +454,21 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
         onPress: () => {
           softDeleteTicket(ticketId);
           onDeleted?.();
+        },
+      },
+    ]);
+  }
+
+  function handleCancelTimer() {
+    setMenuOpen(false);
+    Alert.alert('Отменить таймер?', 'Черновик тикета будет удалён.', [
+      { text: 'Нет', style: 'cancel' },
+      {
+        text: 'Отменить таймер',
+        style: 'destructive',
+        onPress: () => {
+          cancelTimer();
+          onCancelled?.();
         },
       },
     ]);
@@ -433,111 +515,173 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
             multiline
           />
 
-          <View style={styles.carouselSection} onLayout={onCarouselLayout}>
-            {carouselWidth > 0 ? (
-              <ScrollView
-                ref={carouselRef}
-                key={`carousel-${carouselWidth}-${ticketId ?? 'new'}-${existing ? ticketToMode(existing) : 'date'}`}
-                horizontal
-                pagingEnabled
-                nestedScrollEnabled
-                showsHorizontalScrollIndicator={false}
-                onMomentumScrollEnd={onCarouselMomentumEnd}
-                keyboardShouldPersistTaps="handled"
-                decelerationRate="fast"
-                snapToInterval={carouselWidth}
-                snapToAlignment="start"
-                disableIntervalMomentum
-                contentOffset={{
-                  x: (existing ? ticketToMode(existing) : 'date') === 'interval' ? carouselWidth : 0,
-                  y: 0,
-                }}
-              >
-                <View style={[styles.carouselPage, { width: carouselWidth }]}>
-                  <Text style={styles.subLabel}>
-                    {labelWithWeekday('Дата учета', accountingWeekdayDate)}
+          {isTimerDraft ? (
+            <View style={styles.timerMeta}>
+              <Text style={styles.subLabel}>{labelWithWeekday('Старт', startDate)}</Text>
+              <View style={styles.readOnlyBox}>
+                <Text style={styles.pickerButtonText}>
+                  {start != null
+                    ? `${formatDatePart(start)} ${formatTimePart(start)}`
+                    : '—'}
+                </Text>
+              </View>
+              <Text style={styles.hint}>
+                Учтённое время заполнится при остановке. Старт можно изменить на баннере списка.
+              </Text>
+            </View>
+          ) : isTimerStop ? (
+            <View style={styles.timerMeta}>
+              <Text style={styles.subLabel}>{labelWithWeekday('Старт', startDate)}</Text>
+              <View style={styles.dateTimeRow}>
+                <Pressable
+                  style={[styles.pickerButton, styles.dateButton]}
+                  onPress={() => openPicker('startDate')}
+                >
+                  <Text style={styles.pickerButtonText}>
+                    {start != null ? formatDatePart(start) : 'Дата'}
                   </Text>
-                  <Pressable style={styles.pickerButton} onPress={() => openPicker('date')}>
-                    <Text style={styles.pickerButtonText}>{accountingDate}</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.pickerButton, styles.timeButton]}
+                  onPress={() => openPicker('startTime')}
+                >
+                  <Text style={styles.pickerButtonText}>
+                    {start != null ? formatTimePart(start) : 'Время'}
+                  </Text>
+                </Pressable>
+              </View>
+
+              <Text style={styles.subLabel}>{labelWithWeekday('Финиш', finishDate)}</Text>
+              <View style={styles.dateTimeRow}>
+                <Pressable
+                  style={[styles.pickerButton, styles.dateButton]}
+                  onPress={() => openPicker('finishDate')}
+                >
+                  <Text style={styles.pickerButtonText}>
+                    {finish != null ? formatDatePart(finish) : 'Дата'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.pickerButton, styles.timeButton]}
+                  onPress={() => openPicker('finishTime')}
+                >
+                  <Text style={styles.pickerButtonText}>
+                    {finish != null ? formatTimePart(finish) : 'Время'}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.carouselSection} onLayout={onCarouselLayout}>
+              {carouselWidth > 0 ? (
+                <ScrollView
+                  ref={carouselRef}
+                  key={`carousel-${carouselWidth}-${ticketId ?? 'new'}-${existing ? ticketToMode(existing) : 'date'}`}
+                  horizontal
+                  pagingEnabled
+                  nestedScrollEnabled
+                  showsHorizontalScrollIndicator={false}
+                  onMomentumScrollEnd={onCarouselMomentumEnd}
+                  keyboardShouldPersistTaps="handled"
+                  decelerationRate="fast"
+                  snapToInterval={carouselWidth}
+                  snapToAlignment="start"
+                  disableIntervalMomentum
+                  contentOffset={{
+                    x: (existing ? ticketToMode(existing) : 'date') === 'interval' ? carouselWidth : 0,
+                    y: 0,
+                  }}
+                >
+                  <View style={[styles.carouselPage, { width: carouselWidth }]}>
+                    <Text style={styles.subLabel}>
+                      {labelWithWeekday('Дата учета', accountingWeekdayDate)}
+                    </Text>
+                    <Pressable style={styles.pickerButton} onPress={() => openPicker('date')}>
+                      <Text style={styles.pickerButtonText}>{accountingDate}</Text>
+                    </Pressable>
+                  </View>
+
+                  <View style={[styles.carouselPage, { width: carouselWidth }]}>
+                    <Text style={styles.subLabel}>{labelWithWeekday('Старт', startDate)}</Text>
+                    <View style={styles.dateTimeRow}>
+                      <Pressable
+                        style={[styles.pickerButton, styles.dateButton]}
+                        onPress={() => openPicker('startDate')}
+                      >
+                        <Text style={styles.pickerButtonText}>
+                          {start != null ? formatDatePart(start) : 'Дата'}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        style={[styles.pickerButton, styles.timeButton]}
+                        onPress={() => openPicker('startTime')}
+                      >
+                        <Text style={styles.pickerButtonText}>
+                          {start != null ? formatTimePart(start) : 'Время'}
+                        </Text>
+                      </Pressable>
+                    </View>
+
+                    <Text style={styles.subLabel}>{labelWithWeekday('Финиш', finishDate)}</Text>
+                    <View style={styles.dateTimeRow}>
+                      <Pressable
+                        style={[styles.pickerButton, styles.dateButton]}
+                        onPress={() => openPicker('finishDate')}
+                      >
+                        <Text style={styles.pickerButtonText}>
+                          {finish != null ? formatDatePart(finish) : 'Дата'}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        style={[styles.pickerButton, styles.timeButton]}
+                        onPress={() => openPicker('finishTime')}
+                      >
+                        <Text style={styles.pickerButtonText}>
+                          {finish != null ? formatTimePart(finish) : 'Время'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                </ScrollView>
+              ) : (
+                <View style={styles.carouselPlaceholder} />
+              )}
+            </View>
+          )}
+
+          {!isTimerDraft ? (
+            <>
+              <Text style={styles.label}>Учтенное время</Text>
+              <View style={styles.inputJoin}>
+                <TextInput
+                  style={[
+                    styles.input,
+                    styles.inputJoinField,
+                    !showPhysicalFillButton ? styles.inputJoinFieldSolo : null,
+                  ]}
+                  value={minutesText}
+                  onChangeText={setMinutesText}
+                  placeholder="90, 1:30, 95 минут, 1 час - 15 мин"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                {showPhysicalFillButton && physical != null ? (
+                  <Pressable
+                    style={styles.inputJoinButton}
+                    onPress={() => setMinutesText(formatMinutes(physical))}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Подставить ${formatMinutes(physical)}`}
+                  >
+                    <Text style={styles.inputJoinButtonText}>{formatMinutes(physical)}</Text>
                   </Pressable>
-                </View>
-
-                <View style={[styles.carouselPage, { width: carouselWidth }]}>
-                  <Text style={styles.subLabel}>{labelWithWeekday('Старт', startDate)}</Text>
-                  <View style={styles.dateTimeRow}>
-                    <Pressable
-                      style={[styles.pickerButton, styles.dateButton]}
-                      onPress={() => openPicker('startDate')}
-                    >
-                      <Text style={styles.pickerButtonText}>
-                        {start != null ? formatDatePart(start) : 'Дата'}
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      style={[styles.pickerButton, styles.timeButton]}
-                      onPress={() => openPicker('startTime')}
-                    >
-                      <Text style={styles.pickerButtonText}>
-                        {start != null ? formatTimePart(start) : 'Время'}
-                      </Text>
-                    </Pressable>
-                  </View>
-
-                  <Text style={styles.subLabel}>{labelWithWeekday('Финиш', finishDate)}</Text>
-                  <View style={styles.dateTimeRow}>
-                    <Pressable
-                      style={[styles.pickerButton, styles.dateButton]}
-                      onPress={() => openPicker('finishDate')}
-                    >
-                      <Text style={styles.pickerButtonText}>
-                        {finish != null ? formatDatePart(finish) : 'Дата'}
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      style={[styles.pickerButton, styles.timeButton]}
-                      onPress={() => openPicker('finishTime')}
-                    >
-                      <Text style={styles.pickerButtonText}>
-                        {finish != null ? formatTimePart(finish) : 'Время'}
-                      </Text>
-                    </Pressable>
-                  </View>
-                </View>
-              </ScrollView>
-            ) : (
-              <View style={styles.carouselPlaceholder} />
-            )}
-          </View>
-
-          <Text style={styles.label}>Учтенное время</Text>
-          <View style={styles.inputJoin}>
-            <TextInput
-              style={[
-                styles.input,
-                styles.inputJoinField,
-                !showPhysicalFillButton ? styles.inputJoinFieldSolo : null,
-              ]}
-              value={minutesText}
-              onChangeText={setMinutesText}
-              placeholder="90, 1:30, 95 минут, 1 час - 15 мин"
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            {showPhysicalFillButton && physical != null ? (
-              <Pressable
-                style={styles.inputJoinButton}
-                onPress={() => setMinutesText(formatMinutes(physical))}
-                accessibilityRole="button"
-                accessibilityLabel={`Подставить ${formatMinutes(physical)}`}
-              >
-                <Text style={styles.inputJoinButtonText}>{formatMinutes(physical)}</Text>
-              </Pressable>
-            ) : null}
-          </View>
-          {showPhysicalWarning ? (
-            <Text style={styles.warning}>
-              Учтенное время больше физического интервала. Можно сохранить.
-            </Text>
+                ) : null}
+              </View>
+              {showPhysicalWarning ? (
+                <Text style={styles.warning}>
+                  Учтенное время больше физического интервала. Можно сохранить.
+                </Text>
+              ) : null}
+            </>
           ) : null}
 
           <Text style={styles.label}>Теги</Text>
@@ -634,7 +778,15 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
             onPress={handleSave}
             disabled={saving}
           >
-            <Text style={styles.saveButtonText}>{saving ? 'Сохранение…' : 'Сохранить'}</Text>
+            <Text style={styles.saveButtonText}>
+              {saving
+                ? 'Сохранение…'
+                : isTimerStop
+                  ? 'Сохранить тикет'
+                  : isTimerDraft
+                    ? 'Сохранить черновик'
+                    : 'Сохранить'}
+            </Text>
           </Pressable>
         </View>
       </View>
@@ -649,9 +801,22 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setMenuOpen(false)} />
           <View style={styles.menuSheet}>
             <Pressable style={styles.menuItem} onPress={handleSave} disabled={saving}>
-              <Text style={styles.menuItemText}>{saving ? 'Сохранение…' : 'Сохранить'}</Text>
+              <Text style={styles.menuItemText}>
+                {saving
+                  ? 'Сохранение…'
+                  : isTimerStop
+                    ? 'Сохранить тикет'
+                    : isTimerDraft
+                      ? 'Сохранить черновик'
+                      : 'Сохранить'}
+              </Text>
             </Pressable>
-            {ticketId ? (
+            {isTimerDraft ? (
+              <Pressable style={styles.menuItem} onPress={handleCancelTimer}>
+                <Text style={styles.menuItemDanger}>Отменить таймер</Text>
+              </Pressable>
+            ) : null}
+            {ticketId && !isTimerFlow ? (
               <Pressable style={styles.menuItem} onPress={handleDelete}>
                 <Text style={styles.menuItemDanger}>Удалить</Text>
               </Pressable>
@@ -747,6 +912,30 @@ const styles = StyleSheet.create({
   multiline: {
     minHeight: 80,
     textAlignVertical: 'top',
+  },
+  timerMeta: {
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingTop: 4,
+    paddingBottom: 14,
+    backgroundColor: '#f9fafb',
+  },
+  readOnlyBox: {
+    borderWidth: 1,
+    borderColor: '#d1d5db',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    backgroundColor: '#fff',
+  },
+  hint: {
+    marginTop: 10,
+    fontSize: 13,
+    color: '#6b7280',
+    lineHeight: 18,
   },
   carouselSection: {
     marginTop: 16,
