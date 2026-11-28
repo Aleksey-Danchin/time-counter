@@ -6,6 +6,8 @@ import type { TagSummary } from '$db/tickets';
 import { formatMinutes } from '$lib/minutes.utils';
 import { formatElapsed } from '$lib/timer.utils';
 
+import { displayTicketTitle } from './TicketListItem.utils';
+
 type TicketListItemProps = {
   title: string | null;
   tags: TagSummary[];
@@ -15,17 +17,6 @@ type TicketListItemProps = {
   onPress: () => void;
   onStop?: () => void;
 };
-
-function displayTitle(title: string | null, tags: TagSummary[]): string {
-  const trimmed = title?.trim();
-  if (trimmed) {
-    return trimmed;
-  }
-  if (tags.length > 0) {
-    return tags[0]!.name;
-  }
-  return 'Без названия';
-}
 
 function RunningElapsed({ startedAt }: { startedAt: number }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -59,7 +50,7 @@ export function TicketListItem({
     >
       <View style={styles.main}>
         <Text style={styles.title} numberOfLines={1}>
-          {displayTitle(title, tags)}
+          {displayTicketTitle(title, tags)}
         </Text>
         {tags.length > 0 ? (
           <Text style={styles.tags} numberOfLines={1}>

@@ -19,15 +19,20 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  fillMinutesIfEmpty,
+  INTERVAL_EDITOR_ERROR_LABELS,
+} from './IntervalEditorModal.utils';
+import {
+  defaultFinishMs,
+  defaultHourAlignedStartMs,
+  formatDatePart,
+  formatTimePart,
   labelWithWeekday,
+  mergeDateAndTime,
   parseAccountingDateLocal,
   toAccountingDate,
 } from '$lib/dates.utils';
-import {
-  validateIntervalDraft,
-  type IntervalDraft,
-  type IntervalValidationError,
-} from '$lib/intervals.utils';
+import { validateIntervalDraft, type IntervalDraft } from '$lib/intervals.utils';
 import { formatMinutes, parseMinutes } from '$lib/minutes.utils';
 import {
   isAccountedAbovePhysical,
@@ -48,61 +53,6 @@ type IntervalEditorModalProps = {
 };
 
 type PickerTarget = 'startDate' | 'startTime' | 'finishDate' | 'finishTime' | 'date';
-
-const ERROR_LABELS: Record<IntervalValidationError, string> = {
-  accounting_minutes_required: 'Укажите эффективное время больше нуля (например 1:30 или 90 мин)',
-  finish_after_start: 'Финиш должен быть позже старта',
-  interval_fields_required: 'Укажите старт и финиш',
-  accounting_date_required: 'Укажите дату учета',
-  accounting_date_invalid: 'Дата учета должна быть в формате ГГГГ-ММ-ДД',
-};
-
-function defaultStart(): number {
-  const date = new Date();
-  date.setSeconds(0, 0);
-  date.setMinutes(0);
-  return date.getTime();
-}
-
-function defaultFinish(start: number): number {
-  return start + 60 * 60 * 1000;
-}
-
-function formatDatePart(ms: number): string {
-  const date = new Date(ms);
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function formatTimePart(ms: number): string {
-  const date = new Date(ms);
-  const hh = String(date.getHours()).padStart(2, '0');
-  const mm = String(date.getMinutes()).padStart(2, '0');
-  return `${hh}:${mm}`;
-}
-
-function mergeDateAndTime(datePart: Date, timePart: Date): Date {
-  const merged = new Date(datePart);
-  merged.setHours(timePart.getHours(), timePart.getMinutes(), 0, 0);
-  return merged;
-}
-
-function fillMinutesIfEmpty(
-  currentText: string,
-  startMs: number,
-  finishMs: number,
-  setMinutesText: (value: string) => void,
-) {
-  if (currentText.trim().length > 0) {
-    return;
-  }
-  const nextPhysical = physicalMinutes(startMs, finishMs);
-  if (nextPhysical != null) {
-    setMinutesText(formatMinutes(nextPhysical));
-  }
-}
 
 /** Модалка создания/редактирования отрезка (режимы дата / интервал). */
 export function IntervalEditorModal({
@@ -135,8 +85,8 @@ export function IntervalEditorModal({
   const showPhysicalFillButton = physical != null && parsedMinutes !== physical;
 
   const accountingWeekdayDate = parseAccountingDateLocal(accountingDate);
-  const startDate = start != null ? new Date(start) : new Date(defaultStart());
-  const finishDate = finish != null ? new Date(finish) : new Date(defaultFinish(startDate.getTime()));
+  const startDate = start != null ? new Date(start) : new Date(defaultHourAlignedStartMs());
+  const finishDate = finish != null ? new Date(finish) : new Date(defaultFinishMs(startDate.getTime()));
 
   function switchMode(next: TicketMode) {
     if (next === mode || readOnlyBounds) {
@@ -149,8 +99,8 @@ export function IntervalEditorModal({
       setFinish(null);
       return;
     }
-    const nextStart = start ?? defaultStart();
-    const nextFinish = finish && finish > nextStart ? finish : defaultFinish(nextStart);
+    const nextStart = start ?? defaultHourAlignedStartMs();
+    const nextFinish = finish && finish > nextStart ? finish : defaultFinishMs(nextStart);
     setStart(nextStart);
     setFinish(nextFinish);
     fillMinutesIfEmpty(minutesText, nextStart, nextFinish, setMinutesText);
@@ -180,17 +130,17 @@ export function IntervalEditorModal({
       return;
     }
     if (target === 'startDate' || target === 'startTime') {
-      const base = new Date(start ?? defaultStart());
+      const base = new Date(start ?? defaultHourAlignedStartMs());
       const nextStartDate =
         target === 'startDate' ? mergeDateAndTime(selected, base) : mergeDateAndTime(base, selected);
       const nextStart = nextStartDate.getTime();
-      const nextFinish = finish != null && finish > nextStart ? finish : defaultFinish(nextStart);
+      const nextFinish = finish != null && finish > nextStart ? finish : defaultFinishMs(nextStart);
       setStart(nextStart);
       setFinish(nextFinish);
       fillMinutesIfEmpty(minutesText, nextStart, nextFinish, setMinutesText);
       return;
     }
-    const baseFinish = new Date(finish ?? defaultFinish(start ?? defaultStart()));
+    const baseFinish = new Date(finish ?? defaultFinishMs(start ?? defaultHourAlignedStartMs()));
     const nextFinishDate =
       target === 'finishDate'
         ? mergeDateAndTime(selected, baseFinish)
@@ -207,9 +157,9 @@ export function IntervalEditorModal({
       return parseAccountingDateLocal(accountingDate);
     }
     if (target === 'startDate' || target === 'startTime') {
-      return new Date(start ?? defaultStart());
+      return new Date(start ?? defaultHourAlignedStartMs());
     }
-    return new Date(finish ?? defaultFinish(start ?? defaultStart()));
+    return new Date(finish ?? defaultFinishMs(start ?? defaultHourAlignedStartMs()));
   }
 
   function pickerModeForTarget(target: PickerTarget): 'date' | 'time' {
@@ -255,7 +205,7 @@ export function IntervalEditorModal({
     };
     const validationErrors = validateIntervalDraft(draft);
     if (validationErrors.length > 0) {
-      setErrors(validationErrors.map((code) => ERROR_LABELS[code]));
+      setErrors(validationErrors.map((code) => INTERVAL_EDITOR_ERROR_LABELS[code]));
       return;
     }
     onSave(draft);

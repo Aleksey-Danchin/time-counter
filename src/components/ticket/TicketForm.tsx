@@ -25,6 +25,10 @@ import {
   type IntervalEditorValue,
 } from '$components/ticket/IntervalEditorModal';
 import {
+  formatIntervalSummary,
+  intervalToEditorValue,
+} from './TicketForm.utils';
+import {
   activeTimerLiveSelect,
   cancelOpenInterval,
   startTimerOnTicket,
@@ -47,50 +51,20 @@ import {
   updateTicketMeta,
 } from '$db/tickets';
 import { toAccountingDate } from '$lib/dates.utils';
-import { sumIntervalDurations, type IntervalDraft } from '$lib/intervals.utils';
+import { sumIntervalDurations } from '$lib/intervals.utils';
 import { formatMinutes, parseMinutes } from '$lib/minutes.utils';
 import {
   canCreateTagFromQuery,
   filterTagSuggestions,
   normalizeTagName,
 } from '$lib/tags.utils';
-import { formatElapsed, formatTimerStartClock } from '$lib/timer.utils';
+import { formatElapsed } from '$lib/timer.utils';
 
 type TicketFormProps = {
   ticketId?: string;
   onSaved: () => void;
   onDeleted?: () => void;
 };
-
-function formatIntervalSummary(interval: IntervalRow | IntervalDraft & { id?: string }): string {
-  const start = 'start' in interval ? interval.start : null;
-  const finish = 'finish' in interval ? interval.finish : null;
-  const minutes = interval.accountingMinutes ?? 0;
-  const date = interval.accountingDate ?? '';
-
-  if (start != null && finish == null) {
-    return `Идёт с ${formatTimerStartClock(start)}`;
-  }
-  if (start != null && finish != null) {
-    const s = new Date(start);
-    const f = new Date(finish);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${pad(s.getHours())}:${pad(s.getMinutes())} → ${pad(f.getHours())}:${pad(f.getMinutes())} · ${formatMinutes(minutes)}`;
-  }
-  return `${date} · ${formatMinutes(minutes)}`;
-}
-
-function intervalToEditorValue(interval: IntervalRow): IntervalEditorValue {
-  const mode = interval.start != null && interval.finish != null ? 'interval' : 'date';
-  return {
-    id: interval.id,
-    mode,
-    start: interval.start,
-    finish: interval.finish,
-    accountingMinutes: interval.accountingMinutes,
-    accountingDate: interval.accountingDate,
-  };
-}
 
 /** Форма тикета: карусель из 3 страниц без подписей табов. */
 export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
