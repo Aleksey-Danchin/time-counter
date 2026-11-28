@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 
-import { useUiStore } from '../store/ui';
+import { useUiStore } from '$store/ui';
 
 /**
  * Заглушка виджета таймера в шапке. Логика таймера появится в M2.

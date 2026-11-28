@@ -1,4 +1,11 @@
-import { accountingDateFromStart, nowUtcMs, toAccountingDate } from './dates';
+import {
+  accountingDateFromStart,
+  labelWithWeekday,
+  nowUtcMs,
+  parseAccountingDateLocal,
+  toAccountingDate,
+  weekdayNameRu,
+} from './dates.utils';
 
 // Все ожидаемые значения заданы через локальный конструктор Date,
 // поэтому тесты не зависят от часового пояса машины, на которой запущены.
@@ -36,5 +43,27 @@ describe('nowUtcMs', () => {
   it('returns the current time in milliseconds since epoch', () => {
     jest.setSystemTime(new Date('2026-11-28T08:00:00.000Z'));
     expect(nowUtcMs()).toBe(Date.UTC(2026, 10, 28, 8, 0, 0));
+  });
+});
+
+describe('weekdayNameRu', () => {
+  it('returns Russian weekday names', () => {
+    // 2026-11-28 is Saturday
+    expect(weekdayNameRu(new Date(2026, 10, 28, 12, 0))).toBe('суббота');
+    expect(weekdayNameRu(new Date(2026, 10, 30, 12, 0))).toBe('понедельник');
+  });
+});
+
+describe('labelWithWeekday', () => {
+  it('appends weekday in parentheses', () => {
+    expect(labelWithWeekday('Старт', new Date(2026, 10, 30, 9, 0))).toBe('Старт (понедельник)');
+  });
+});
+
+describe('parseAccountingDateLocal', () => {
+  it('parses YYYY-MM-DD as a local calendar date', () => {
+    const date = parseAccountingDateLocal('2026-11-30');
+    expect(toAccountingDate(date)).toBe('2026-11-30');
+    expect(weekdayNameRu(date)).toBe('понедельник');
   });
 });

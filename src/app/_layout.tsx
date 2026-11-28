@@ -2,7 +2,7 @@ import { Stack } from 'expo-router';
 import { useMigrations } from 'drizzle-orm/expo-sqlite/migrator';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
-import { db } from '../db/client';
+import { db } from '$db/client';
 import migrations from '../../drizzle/migrations';
 
 export const unstable_settings = {

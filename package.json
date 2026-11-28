@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "main": "expo-router/entry",
   "dependencies": {
+    "@expo/vector-icons": "^15.0.2",
     "@paralleldrive/cuid2": "^2.3.1",
     "@react-native-community/datetimepicker": "9.2.1",
     "drizzle-orm": "^0.45.4",

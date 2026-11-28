@@ -1,8 +1,8 @@
 import { asc, eq, isNull } from 'drizzle-orm';
 
-import { newId } from '../lib/id';
-import { nowUtcMs } from '../lib/dates';
-import { normalizeTagName } from '../lib/tags';
+import { newId } from '$lib/id.utils';
+import { nowUtcMs } from '$lib/dates.utils';
+import { NO_TAG_NAME, normalizeTagName } from '$lib/tags.utils';
 import { db } from './client';
 import { tags } from './schema';
 
@@ -42,4 +42,12 @@ export function findOrCreateTag(rawName: string): TagRow {
   };
   db.insert(tags).values(row).run();
   return row;
+}
+
+/** Если теги не выбраны — подставляет системный тег `no tag`. */
+export function ensureTagIds(tagIds: string[]): string[] {
+  if (tagIds.length > 0) {
+    return tagIds;
+  }
+  return [findOrCreateTag(NO_TAG_NAME).id];
 }

@@ -1,13 +1,14 @@
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 
-import { newId } from '../lib/id';
-import { nowUtcMs } from '../lib/dates';
+import { newId } from '$lib/id.utils';
+import { nowUtcMs } from '$lib/dates.utils';
 import {
   resolveAccountingDate,
   type TicketDraft,
   validateTicketDraft,
-} from '../lib/tickets';
+} from '$lib/tickets.utils';
 import { db } from './client';
+import { ensureTagIds } from './tags';
 import { tags, ticketTags, tickets } from './schema';
 
 export type TicketRow = typeof tickets.$inferSelect;
@@ -115,8 +116,10 @@ export function getTicket(id: string): TicketWithTags | null {
 }
 
 export function createTicket(draft: TicketDraft): TicketWithTags {
-  assertValidDraft(draft);
-  const fields = toPersistedFields(draft);
+  const tagIds = ensureTagIds(draft.tagIds);
+  const normalizedDraft = { ...draft, tagIds };
+  assertValidDraft(normalizedDraft);
+  const fields = toPersistedFields(normalizedDraft);
   const now = nowUtcMs();
   const id = newId();
 
@@ -131,11 +134,9 @@ export function createTicket(draft: TicketDraft): TicketWithTags {
       })
       .run();
 
-    if (draft.tagIds.length > 0) {
-      tx.insert(ticketTags)
-        .values(draft.tagIds.map((tagId) => ({ ticketId: id, tagId })))
-        .run();
-    }
+    tx.insert(ticketTags)
+      .values(tagIds.map((tagId) => ({ ticketId: id, tagId })))
+      .run();
   });
 
   const created = getTicket(id);
@@ -146,13 +147,15 @@ export function createTicket(draft: TicketDraft): TicketWithTags {
 }
 
 export function updateTicket(id: string, draft: TicketDraft): TicketWithTags {
-  assertValidDraft(draft);
+  const tagIds = ensureTagIds(draft.tagIds);
+  const normalizedDraft = { ...draft, tagIds };
+  assertValidDraft(normalizedDraft);
   const existing = getTicket(id);
   if (!existing) {
     throw new Error(`Ticket not found: ${id}`);
   }
 
-  const fields = toPersistedFields(draft);
+  const fields = toPersistedFields(normalizedDraft);
   const now = nowUtcMs();
 
   db.transaction((tx) => {
@@ -166,11 +169,9 @@ export function updateTicket(id: string, draft: TicketDraft): TicketWithTags {
 
     tx.delete(ticketTags).where(eq(ticketTags.ticketId, id)).run();
 
-    if (draft.tagIds.length > 0) {
-      tx.insert(ticketTags)
-        .values(draft.tagIds.map((tagId) => ({ ticketId: id, tagId })))
-        .run();
-    }
+    tx.insert(ticketTags)
+      .values(tagIds.map((tagId) => ({ ticketId: id, tagId })))
+      .run();
   });
 
   const updated = getTicket(id);

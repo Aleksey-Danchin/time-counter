@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 
-import { TicketForm } from '../../components/ticket/TicketForm';
+import { TicketForm } from '$components/ticket/TicketForm';
 
 export default function EditTicketScreen() {
   const params = useLocalSearchParams<{ id: string }>();

@@ -1,6 +1,6 @@
-import { formatMinutes, parseMinutes } from './minutes';
+import { formatMinutes, parseMinutes, parseMinutesTerm } from './minutes.utils';
 
-describe('parseMinutes', () => {
+describe('parseMinutesTerm', () => {
   it.each([
     ['1:30', 90],
     ['0:45', 45],
@@ -8,7 +8,15 @@ describe('parseMinutes', () => {
     [' 2:00 ', 120],
     ['1:5', 65],
   ])('parses clock format %s as %i minutes', (input, expected) => {
-    expect(parseMinutes(input)).toBe(expected);
+    expect(parseMinutesTerm(input)).toBe(expected);
+  });
+
+  it.each([
+    ['90', 90],
+    ['0', 0],
+    [' 15 ', 15],
+  ])('parses bare number %s as minutes', (input, expected) => {
+    expect(parseMinutesTerm(input)).toBe(expected);
   });
 
   it.each([
@@ -17,15 +25,42 @@ describe('parseMinutes', () => {
     ['45 мин.', 45],
     ['0 мин', 0],
     ['90 МИН', 90],
+    ['95 минут', 95],
+    ['1 минута', 1],
+    ['2 минуты', 2],
   ])('parses minutes format %s as %i minutes', (input, expected) => {
-    expect(parseMinutes(input)).toBe(expected);
+    expect(parseMinutesTerm(input)).toBe(expected);
   });
 
   it.each([
     ['1 ч 30 мин', 90],
     ['2 ч', 120],
     ['1 ч 5 мин', 65],
-  ])('parses hours-and-minutes format %s as %i minutes', (input, expected) => {
+    ['1 час', 60],
+    ['2 часа', 120],
+    ['5 часов', 300],
+    ['1час', 60],
+    ['1 час 15 минут', 75],
+  ])('parses hours format %s as %i minutes', (input, expected) => {
+    expect(parseMinutesTerm(input)).toBe(expected);
+  });
+});
+
+describe('parseMinutes', () => {
+  it('parses a single term', () => {
+    expect(parseMinutes('95 минут')).toBe(95);
+    expect(parseMinutes('90')).toBe(90);
+  });
+
+  it.each([
+    ['10 - 5', 5],
+    ['10-5', 5],
+    ['1 час - 15 мин', 45],
+    ['1час - 15мин', 45],
+    ['1:30 + 15', 105],
+    ['90 + 30 - 10', 110],
+    ['2 часа - 1 час - 15 минут', 45],
+  ])('evaluates expression %s as %i minutes', (input, expected) => {
     expect(parseMinutes(input)).toBe(expected);
   });
 
@@ -42,8 +77,10 @@ describe('parseMinutes', () => {
     ['-1:30'],
     ['1,5'],
     ['1.5 ч'],
-    ['90'],
-    ['1 час'],
+    ['10 - 20'],
+    ['-5'],
+    ['+10'],
+    ['1 час +'],
   ])('returns null for invalid input %j', (input) => {
     expect(parseMinutes(input)).toBeNull();
   });

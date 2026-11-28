@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 
-import { formatMinutes } from '../../lib/minutes';
+import { formatMinutes } from '$lib/minutes.utils';
 
 type DayHeaderProps = {
   date: string;

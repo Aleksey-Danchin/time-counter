@@ -1,4 +1,4 @@
-import { newId } from './id';
+import { newId } from './id.utils';
 
 describe('newId', () => {
   it('returns a non-empty cuid2 string', () => {

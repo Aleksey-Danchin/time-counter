@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { formatMinutes } from '../../lib/minutes';
-import type { TagSummary } from '../../db/tickets';
+import { formatMinutes } from '$lib/minutes.utils';
+import type { TagSummary } from '$db/tickets';
 
 type TicketListItemProps = {
   title: string | null;

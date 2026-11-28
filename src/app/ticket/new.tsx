@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 
-import { TicketForm } from '../../components/ticket/TicketForm';
+import { TicketForm } from '$components/ticket/TicketForm';
 
 export default function NewTicketScreen() {
   return (

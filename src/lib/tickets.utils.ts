@@ -1,4 +1,4 @@
-import { accountingDateFromStart } from './dates';
+import { accountingDateFromStart } from './dates.utils';
 
 export type TicketMode = 'interval' | 'date';
 
@@ -15,7 +15,6 @@ export type TicketDraft = {
 
 export type TicketValidationError =
   | 'accounting_minutes_required'
-  | 'tags_required'
   | 'finish_after_start'
   | 'interval_fields_required'
   | 'accounting_date_required'
@@ -64,9 +63,7 @@ export function validateTicketDraft(draft: TicketDraft): TicketValidationError[]
     errors.push('accounting_minutes_required');
   }
 
-  if (draft.tagIds.length === 0) {
-    errors.push('tags_required');
-  }
+  // Пустые теги допустимы: при сохранении подставляется системный тег `no tag`.
 
   if (draft.mode === 'interval') {
     if (draft.start == null || draft.finish == null) {

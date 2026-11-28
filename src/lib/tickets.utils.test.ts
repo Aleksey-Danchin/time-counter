@@ -5,7 +5,7 @@ import {
   resolveAccountingDate,
   validateTicketDraft,
   type TicketDraft,
-} from './tickets';
+} from './tickets.utils';
 
 function draft(overrides: Partial<TicketDraft> = {}): TicketDraft {
   return {
@@ -53,7 +53,7 @@ describe('validateTicketDraft', () => {
     expect(validateTicketDraft(draft())).toEqual([]);
   });
 
-  it('requires positive accounting minutes and at least one tag', () => {
+  it('requires positive accounting minutes', () => {
     expect(
       validateTicketDraft(
         draft({
@@ -61,7 +61,11 @@ describe('validateTicketDraft', () => {
           tagIds: [],
         }),
       ),
-    ).toEqual(['accounting_minutes_required', 'tags_required']);
+    ).toEqual(['accounting_minutes_required']);
+  });
+
+  it('allows empty tags (no tag is applied on save)', () => {
+    expect(validateTicketDraft(draft({ tagIds: [] }))).toEqual([]);
   });
 
   it('requires finish after start in interval mode', () => {
