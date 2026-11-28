@@ -1,12 +1,16 @@
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { formatMinutes } from '$lib/minutes.utils';
 import type { TagSummary } from '$db/tickets';
+import { formatMinutes } from '$lib/minutes.utils';
+import { formatElapsed } from '$lib/timer.utils';
 
 type TicketListItemProps = {
   title: string | null;
   tags: TagSummary[];
   accountingMinutes: number;
+  isRunning?: boolean;
+  runningStartedAt?: number | null;
   onPress: () => void;
 };
 
@@ -21,10 +25,35 @@ function displayTitle(title: string | null, tags: TagSummary[]): string {
   return 'Без названия';
 }
 
-/** Строка тикета в списке. */
-export function TicketListItem({ title, tags, accountingMinutes, onPress }: TicketListItemProps) {
+function RunningElapsed({ startedAt }: { startedAt: number }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [startedAt]);
+
+  return <Text style={styles.runningMinutes}>{formatElapsed(startedAt, nowMs)}</Text>;
+}
+
+/** Строка тикета в списке. Бегущий тикет — синий фон. */
+export function TicketListItem({
+  title,
+  tags,
+  accountingMinutes,
+  isRunning = false,
+  runningStartedAt = null,
+  onPress,
+}: TicketListItemProps) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.container, pressed && styles.pressed]}>
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.container,
+        isRunning && styles.running,
+        pressed && (isRunning ? styles.runningPressed : styles.pressed),
+      ]}
+    >
       <View style={styles.main}>
         <Text style={styles.title} numberOfLines={1}>
           {displayTitle(title, tags)}
@@ -35,7 +64,11 @@ export function TicketListItem({ title, tags, accountingMinutes, onPress }: Tick
           </Text>
         ) : null}
       </View>
-      <Text style={styles.minutes}>{formatMinutes(accountingMinutes)}</Text>
+      {isRunning && runningStartedAt != null ? (
+        <RunningElapsed startedAt={runningStartedAt} />
+      ) : (
+        <Text style={styles.minutes}>{formatMinutes(accountingMinutes)}</Text>
+      )}
     </Pressable>
   );
 }
@@ -50,8 +83,14 @@ const styles = StyleSheet.create({
     borderBottomColor: '#e5e7eb',
     backgroundColor: '#fff',
   },
+  running: {
+    backgroundColor: '#eff6ff',
+  },
   pressed: {
     backgroundColor: '#f9fafb',
+  },
+  runningPressed: {
+    backgroundColor: '#dbeafe',
   },
   main: {
     flex: 1,
@@ -70,6 +109,12 @@ const styles = StyleSheet.create({
   minutes: {
     fontSize: 14,
     color: '#374151',
+    fontVariant: ['tabular-nums'],
+  },
+  runningMinutes: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#1d4ed8',
     fontVariant: ['tabular-nums'],
   },
 });
