@@ -9,7 +9,7 @@
 
 ## Эпик 0. Основа проекта
 
-- [ ] Инициализация Expo (TypeScript), настройка EAS development build
+- [x] Инициализация Expo (TypeScript), настройка EAS development build
 - [x] Линтер и форматтер (ESLint, Prettier), базовые npm-скрипты
 - [x] Подключение `expo-sqlite` + Drizzle, схема v1, миграции
 - [x] Генерация ID через cuid2 (`@paralleldrive/cuid2`)

@@ -1,0 +1,31 @@
+---
+description: Agent must not run any git commands unless the user explicitly asks or gives direct consent
+alwaysApply: true
+---
+
+# Git Policy
+
+## Only the User Works with Git
+
+Do not run any `git` command (including read-only ones like `status`, `diff`, `log`) unless one of these is true:
+
+- The user explicitly asks for a git operation in the current request.
+- The user gives direct consent to git work in this conversation.
+
+The user alone makes commits, merges, pushes, and pulls. This applies to all branch, history, and remote operations: `commit`, `merge`, `rebase`, `push`, `pull`, `fetch`, `checkout`, `switch`, `reset`, `stash`, `tag`, `cherry-pick`.
+
+## When Git Is Relevant
+
+- Do not initialize repositories (`git init`) or add remotes.
+- If a task would normally need git (e.g. to see what changed), describe the changes in chat instead of running git.
+- If git work is needed, tell the user which command to run and let them run it.
+
+## Examples
+
+```text
+// ❌ BAD: agent commits on its own after finishing a task
+git add . && git commit -m "Add timer"
+
+// ✅ GOOD: agent reports changes and asks the user to commit
+"Изменены файлы: src/timer/store.ts, src/timer/index.ts. Коммит за вами."
+```
