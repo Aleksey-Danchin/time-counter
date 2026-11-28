@@ -1,0 +1,22 @@
+---
+description: Use CLI utilities for project state and automate frequent workflows with scripts and Makefile
+alwaysApply: true
+---
+
+# Project Tooling & Automation
+
+## Prefer CLI Utilities Over Manual Edits
+
+Use official CLI tools to mutate project state instead of editing generated or managed files by hand:
+
+- **Dependencies**: use `npm install` / `npx expo install` instead of manually editing `package.json`.
+- **Database migrations**: use `npx drizzle-kit generate` / `npx drizzle-kit migrate` instead of hand-writing migration files.
+- **Project scaffolding & config**: prefer Expo/EAS/framework CLI commands (`npx create-expo-app`, `npx eas ...`) over manual boilerplate.
+
+## Automate Frequent Workflows
+
+For recurring tasks (setup, dev build, migrations, tests, linting, backup checks):
+
+- Put shell scripts in `./scripts/*.sh` (executable, `set -euo pipefail`).
+- Expose convenient shortcuts as targets in `Makefile`.
+- Document non-obvious commands or add a `make help` target.
