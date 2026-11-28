@@ -15,6 +15,15 @@ alwaysApply: true
 
 Репозитории БД (`src/db/tickets.ts`), схема, клиент, компоненты и экраны — **без** суффикса `.utils`.
 
+### Хелперы рядом с компонентом
+
+Чистые функции, нужные только UI-модулю (маппинг row → form value, подписи строк списка и т.п.), **не держать в `.tsx`**: выносить в соседний `*.utils.ts` в той же папке.
+
+- ✅ `src/components/ticket/TicketForm.utils.ts` рядом с `TicketForm.tsx`
+- ✅ импорт из компонента: `import { intervalToEditorValue } from './TicketForm.utils'` или `$components/ticket/TicketForm.utils`
+- ❌ `function intervalToEditorValue(...)` внутри `TicketForm.tsx`
+- Общие доменные утилиты (даты, минуты, валидация) по-прежнему в `src/lib/*.utils.ts`, не дублировать в компонентных utils.
+
 ## Path aliases
 
 Импорты между папками внутри `src/` — только через aliases. Относительные `../` и `../../` не использовать.

@@ -1,927 +1,848 @@
-import DateTimePicker, {
-  DateTimePickerAndroid,
-  type DateTimePickerEvent,
-} from '@react-native-community/datetimepicker';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useNavigation } from 'expo-router';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
-  Alert,
-  Keyboard,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-  type LayoutChangeEvent,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
+	Alert,
+	Keyboard,
+	KeyboardAvoidingView,
+	Modal,
+	Platform,
+	Pressable,
+	ScrollView,
+	StyleSheet,
+	Text,
+	TextInput,
+	View,
+	type LayoutChangeEvent,
+	type NativeScrollEvent,
+	type NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import {
+	IntervalEditorModal,
+	type IntervalEditorValue,
+} from '$components/ticket/IntervalEditorModal';
+import { formatIntervalSummary, intervalToEditorValue } from './TicketForm.utils';
+import {
+	activeTimerLiveSelect,
+	cancelOpenInterval,
+	startTimerOnTicket,
+	stopTimer,
+} from '$db/activeTimer';
+import {
+	addIntervalFromDraft,
+	deleteInterval,
+	listIntervalsForTicket,
+	recomputeTicketAggregates,
+	updateClosedInterval,
+	type IntervalRow,
+} from '$db/intervals';
 import { findOrCreateTag, listActiveTags, type TagRow } from '$db/tags';
 import {
-  createTicket,
-  getTicket,
-  softDeleteTicket,
-  updateTicket,
-  type TicketWithTags,
+	createTicketWithIntervals,
+	getTicket,
+	softDeleteTicket,
+	updateTicketMeta,
 } from '$db/tickets';
-import {
-  labelWithWeekday,
-  parseAccountingDateLocal,
-  toAccountingDate,
-} from '$lib/dates.utils';
+import { toAccountingDate } from '$lib/dates.utils';
+import { sumIntervalDurations } from '$lib/intervals.utils';
 import { formatMinutes, parseMinutes } from '$lib/minutes.utils';
-import {
-  canCreateTagFromQuery,
-  filterTagSuggestions,
-  normalizeTagName,
-} from '$lib/tags.utils';
-import {
-  isAccountedAbovePhysical,
-  physicalMinutes,
-  type TicketMode,
-  validateTicketDraft,
-  type TicketValidationError,
-} from '$lib/tickets.utils';
+import { canCreateTagFromQuery, filterTagSuggestions, normalizeTagName } from '$lib/tags.utils';
+import { formatElapsed } from '$lib/timer.utils';
 
 type TicketFormProps = {
-  ticketId?: string;
-  onSaved: () => void;
-  onDeleted?: () => void;
+	ticketId?: string;
+	onSaved: () => void;
+	onDeleted?: () => void;
 };
 
-type PickerTarget = 'startDate' | 'startTime' | 'finishDate' | 'finishTime' | 'date';
-
-const ERROR_LABELS: Record<TicketValidationError, string> = {
-  accounting_minutes_required: 'Укажите учтенное время больше нуля (например 1:30 или 90 мин)',
-  finish_after_start: 'Финиш должен быть позже старта',
-  interval_fields_required: 'Укажите старт и финиш',
-  accounting_date_required: 'Укажите дату учета',
-  accounting_date_invalid: 'Дата учета должна быть в формате ГГГГ-ММ-ДД',
-};
-
-function defaultStart(): number {
-  const date = new Date();
-  date.setSeconds(0, 0);
-  date.setMinutes(0);
-  return date.getTime();
-}
-
-function defaultFinish(start: number): number {
-  return start + 60 * 60 * 1000;
-}
-
-function formatDatePart(ms: number): string {
-  const date = new Date(ms);
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function formatTimePart(ms: number): string {
-  const date = new Date(ms);
-  const hh = String(date.getHours()).padStart(2, '0');
-  const mm = String(date.getMinutes()).padStart(2, '0');
-  return `${hh}:${mm}`;
-}
-
-function ticketToMode(ticket: TicketWithTags): TicketMode {
-  return ticket.start != null && ticket.finish != null ? 'interval' : 'date';
-}
-
-function fillMinutesIfEmpty(
-  currentText: string,
-  startMs: number,
-  finishMs: number,
-  setMinutesText: (value: string) => void,
-) {
-  if (currentText.trim().length > 0) {
-    return;
-  }
-  const nextPhysical = physicalMinutes(startMs, finishMs);
-  if (nextPhysical != null) {
-    setMinutesText(formatMinutes(nextPhysical));
-  }
-}
-
-function mergeDateAndTime(datePart: Date, timePart: Date): Date {
-  const merged = new Date(datePart);
-  merged.setHours(timePart.getHours(), timePart.getMinutes(), 0, 0);
-  return merged;
-}
-
+/** Форма тикета: карусель из 3 страниц без подписей табов. */
 export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
-  const existing = ticketId ? getTicket(ticketId) : null;
-  const navigation = useNavigation();
-  const insets = useSafeAreaInsets();
-  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
-  const carouselRef = useRef<ComponentRef<typeof ScrollView>>(null);
-  const tagFieldFocusedRef = useRef(false);
+	const existing = ticketId ? getTicket(ticketId) : null;
+	const navigation = useNavigation();
+	const insets = useSafeAreaInsets();
+	const pagesRef = useRef<ComponentRef<typeof ScrollView>>(null);
+	const tagFieldFocusedRef = useRef(false);
 
-  const [mode, setMode] = useState<TicketMode>(() => (existing ? ticketToMode(existing) : 'date'));
-  const [carouselWidth, setCarouselWidth] = useState(0);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const [title, setTitle] = useState(existing?.title ?? '');
-  const [description, setDescription] = useState(existing?.description ?? '');
-  const [start, setStart] = useState<number | null>(() => existing?.start ?? null);
-  const [finish, setFinish] = useState<number | null>(() => existing?.finish ?? null);
-  const [accountingDate, setAccountingDate] = useState(
-    () => existing?.accountingDate ?? toAccountingDate(new Date()),
-  );
-  const [minutesText, setMinutesText] = useState(() =>
-    existing ? formatMinutes(existing.accountingMinutes) : '',
-  );
-  const [selectedTagIds, setSelectedTagIds] = useState<string[]>(
-    () => existing?.tags.map((tag) => tag.id) ?? [],
-  );
-  const [availableTags, setAvailableTags] = useState<TagRow[]>(() => listActiveTags());
-  const [tagQuery, setTagQuery] = useState('');
-  const [tagFieldFocused, setTagFieldFocused] = useState(false);
-  const [errors, setErrors] = useState<string[]>([]);
-  const [iosPickerTarget, setIosPickerTarget] = useState<PickerTarget | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+	const { data: timerRows } = useLiveQuery(activeTimerLiveSelect());
+	const activeForTicket = ticketId
+		? ((timerRows ?? []).find((row) => row.ticketId === ticketId) ?? null)
+		: null;
+	const isThisTicketRunning = activeForTicket != null;
 
-  useEffect(() => {
-    const showSub = Keyboard.addListener('keyboardDidShow', (event) => {
-      setKeyboardHeight(event.endCoordinates.height);
-      if (tagFieldFocusedRef.current) {
-        setTimeout(() => {
-          scrollRef.current?.scrollToEnd({ animated: true });
-        }, 60);
-      }
-    });
-    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
-      setKeyboardHeight(0);
-    });
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, []);
+	const [pageWidth, setPageWidth] = useState(0);
+	const [keyboardHeight, setKeyboardHeight] = useState(0);
+	const [title, setTitle] = useState(existing?.title ?? '');
+	const [description, setDescription] = useState(existing?.description ?? '');
+	const [intervals, setIntervals] = useState<IntervalRow[]>(() =>
+		ticketId ? listIntervalsForTicket(ticketId) : [],
+	);
+	const [draftIntervals, setDraftIntervals] = useState<IntervalEditorValue[]>([]);
+	const [effectiveText, setEffectiveText] = useState(() =>
+		existing ? formatMinutes(existing.accountingMinutes) : '',
+	);
+	const [selectedTagIds, setSelectedTagIds] = useState<string[]>(
+		() => existing?.tags.map((tag) => tag.id) ?? [],
+	);
+	const [availableTags, setAvailableTags] = useState<TagRow[]>(() => listActiveTags());
+	const [tagQuery, setTagQuery] = useState('');
+	const [tagFieldFocused, setTagFieldFocused] = useState(false);
+	const [saving, setSaving] = useState(false);
+	const [menuOpen, setMenuOpen] = useState(false);
+	const [editorOpen, setEditorOpen] = useState(false);
+	const [editorInitial, setEditorInitial] = useState<IntervalEditorValue | null>(null);
+	const [editorDraftIndex, setEditorDraftIndex] = useState<number | null>(null);
+	const [nowMs, setNowMs] = useState(() => Date.now());
 
-  useLayoutEffect(() => {
-    navigation.setOptions({
-      headerRight: () => (
-        <Pressable
-          onPress={() => setMenuOpen(true)}
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel="Действия"
-          style={styles.headerMenuButton}
-        >
-          <Ionicons name="menu" size={24} color="#111827" />
-        </Pressable>
-      ),
-    });
-  }, [navigation]);
+	useEffect(() => {
+		if (!isThisTicketRunning || !activeForTicket) {
+			return;
+		}
+		const id = setInterval(() => setNowMs(Date.now()), 1000);
+		return () => clearInterval(id);
+	}, [isThisTicketRunning, activeForTicket]);
 
-  const parsedMinutes = useMemo(() => parseMinutes(minutesText), [minutesText]);
-  const physical = physicalMinutes(start, finish);
-  const showPhysicalWarning =
-    parsedMinutes != null && isAccountedAbovePhysical(parsedMinutes, physical);
-  const showPhysicalFillButton = physical != null && parsedMinutes !== physical;
+	useEffect(() => {
+		const showSub = Keyboard.addListener('keyboardDidShow', (event) => {
+			setKeyboardHeight(event.endCoordinates.height);
+		});
+		const hideSub = Keyboard.addListener('keyboardDidHide', () => setKeyboardHeight(0));
+		return () => {
+			showSub.remove();
+			hideSub.remove();
+		};
+	}, []);
 
-  const selectedTags = useMemo(
-    () => availableTags.filter((tag) => selectedTagIds.includes(tag.id)),
-    [availableTags, selectedTagIds],
-  );
+	const screenTitle = title.trim() || (ticketId ? 'Тикет' : 'Новый тикет');
 
-  const suggestions = useMemo(
-    () => filterTagSuggestions(availableTags, tagQuery, selectedTagIds).slice(0, 8),
-    [availableTags, tagQuery, selectedTagIds],
-  );
+	useLayoutEffect(() => {
+		navigation.setOptions({
+			title: screenTitle,
+			headerRight: () => (
+				<Pressable
+					onPress={() => setMenuOpen(true)}
+					hitSlop={10}
+					accessibilityRole="button"
+					accessibilityLabel="Действия"
+					style={styles.headerMenuButton}
+				>
+					<Ionicons name="menu" size={24} color="#111827" />
+				</Pressable>
+			),
+		});
+	}, [navigation, screenTitle]);
 
-  const showCreateOption = canCreateTagFromQuery(tagQuery, availableTags);
-  // Подсказки только при вводе: иначе на фокусе сыпятся первые 8 тегов по алфавиту.
-  const showSuggestions = tagFieldFocused && tagQuery.trim().length > 0;
+	const displayIntervals: (IntervalRow | (IntervalEditorValue & { id?: string }))[] = ticketId
+		? intervals
+		: draftIntervals;
 
-  const accountingWeekdayDate = parseAccountingDateLocal(accountingDate);
-  const startDate = start != null ? new Date(start) : new Date(defaultStart());
-  const finishDate = finish != null ? new Date(finish) : new Date(defaultFinish(startDate.getTime()));
+	const durationSum = useMemo(
+		() =>
+			sumIntervalDurations(
+				displayIntervals.map((item) => ({
+					start: item.start ?? null,
+					finish: item.finish ?? null,
+					accountingMinutes: item.accountingMinutes ?? 0,
+				})),
+			),
+		[displayIntervals],
+	);
 
-  function switchMode(next: TicketMode) {
-    if (next === mode) {
-      return;
-    }
-    setMode(next);
-    setErrors([]);
-    if (next === 'date') {
-      setStart(null);
-      setFinish(null);
-      if (!accountingDate) {
-        setAccountingDate(toAccountingDate(new Date()));
-      }
-      return;
-    }
+	const parsedEffective = useMemo(() => parseMinutes(effectiveText), [effectiveText]);
+	const showDurationFill = durationSum > 0 && parsedEffective !== durationSum;
 
-    const nextStart = start ?? defaultStart();
-    const nextFinish = finish && finish > nextStart ? finish : defaultFinish(nextStart);
-    setStart(nextStart);
-    setFinish(nextFinish);
-    fillMinutesIfEmpty(minutesText, nextStart, nextFinish, setMinutesText);
-  }
+	const selectedTags = useMemo(
+		() => availableTags.filter((tag) => selectedTagIds.includes(tag.id)),
+		[availableTags, selectedTagIds],
+	);
+	const suggestions = useMemo(
+		() => filterTagSuggestions(availableTags, tagQuery, selectedTagIds).slice(0, 8),
+		[availableTags, tagQuery, selectedTagIds],
+	);
+	const showCreateOption = canCreateTagFromQuery(tagQuery, availableTags);
+	const showSuggestions = tagFieldFocused && tagQuery.trim().length > 0;
 
-  function onCarouselLayout(event: LayoutChangeEvent) {
-    const width = Math.round(event.nativeEvent.layout.width);
-    if (width <= 0 || width === carouselWidth) {
-      return;
-    }
-    setCarouselWidth(width);
-  }
+	const refreshIntervals = () => {
+		if (!ticketId) {
+			return;
+		}
+		setIntervals(listIntervalsForTicket(ticketId));
+	};
 
-  function onCarouselMomentumEnd(event: NativeSyntheticEvent<NativeScrollEvent>) {
-    if (carouselWidth <= 0) {
-      return;
-    }
-    const pageIndex = Math.round(event.nativeEvent.contentOffset.x / carouselWidth);
-    switchMode(pageIndex === 1 ? 'interval' : 'date');
-  }
+	const onPagesLayout = (event: LayoutChangeEvent) => {
+		const width = Math.round(event.nativeEvent.layout.width);
+		if (width > 0 && width !== pageWidth) {
+			setPageWidth(width);
+		}
+	};
 
-  function refreshTags() {
-    setAvailableTags(listActiveTags());
-  }
+	const onPagesMomentumEnd = (_event: NativeSyntheticEvent<NativeScrollEvent>) => {
+		// pages are unlabeled; no state needed beyond scroll position
+	};
 
-  function selectTag(tag: TagRow) {
-    setSelectedTagIds((current) => (current.includes(tag.id) ? current : [...current, tag.id]));
-    setTagQuery('');
-  }
+	const selectTag = (tag: TagRow) => {
+		setSelectedTagIds((current) => (current.includes(tag.id) ? current : [...current, tag.id]));
+		setTagQuery('');
+	};
 
-  function removeTag(tagId: string) {
-    setSelectedTagIds((current) => current.filter((id) => id !== tagId));
-  }
+	const removeTag = (tagId: string) => {
+		setSelectedTagIds((current) => current.filter((id) => id !== tagId));
+	};
 
-  function createTagFromQuery() {
-    try {
-      const tag = findOrCreateTag(tagQuery);
-      refreshTags();
-      selectTag(tag);
-    } catch {
-      Alert.alert('Тег', 'Введите название тега');
-    }
-  }
+	const createTagFromQuery = () => {
+		try {
+			const tag = findOrCreateTag(tagQuery);
+			setAvailableTags(listActiveTags());
+			selectTag(tag);
+		} catch {
+			Alert.alert('Тег', 'Введите название тега');
+		}
+	};
 
-  function applyPickerValue(target: PickerTarget, selected: Date) {
-    if (target === 'date') {
-      setAccountingDate(toAccountingDate(selected));
-      return;
-    }
+	const openCreateInterval = () => {
+		setEditorInitial({
+			mode: 'date',
+			accountingDate: toAccountingDate(new Date()),
+			accountingMinutes: null,
+			start: null,
+			finish: null,
+		});
+		setEditorDraftIndex(null);
+		setEditorOpen(true);
+	};
 
-    if (target === 'startDate' || target === 'startTime') {
-      const base = new Date(start ?? defaultStart());
-      const nextStartDate =
-        target === 'startDate' ? mergeDateAndTime(selected, base) : mergeDateAndTime(base, selected);
-      const nextStart = nextStartDate.getTime();
-      const nextFinish = finish != null && finish > nextStart ? finish : defaultFinish(nextStart);
-      setStart(nextStart);
-      setFinish(nextFinish);
-      fillMinutesIfEmpty(minutesText, nextStart, nextFinish, setMinutesText);
-      return;
-    }
+	const openEditInterval = (interval: IntervalRow | IntervalEditorValue, draftIndex?: number) => {
+		if ('id' in interval && interval.id && ticketId) {
+			const row = intervals.find((item) => item.id === interval.id);
+			if (row) {
+				setEditorInitial(intervalToEditorValue(row));
+				setEditorDraftIndex(null);
+				setEditorOpen(true);
+				return;
+			}
+		}
+		setEditorInitial(interval as IntervalEditorValue);
+		setEditorDraftIndex(draftIndex ?? null);
+		setEditorOpen(true);
+	};
 
-    const baseFinish = new Date(finish ?? defaultFinish(start ?? defaultStart()));
-    const nextFinishDate =
-      target === 'finishDate'
-        ? mergeDateAndTime(selected, baseFinish)
-        : mergeDateAndTime(baseFinish, selected);
-    const nextFinish = nextFinishDate.getTime();
-    setFinish(nextFinish);
-    if (start != null) {
-      fillMinutesIfEmpty(minutesText, start, nextFinish, setMinutesText);
-    }
-  }
+	const handleEditorSave = (draft: IntervalEditorValue) => {
+		if (!ticketId) {
+			if (editorDraftIndex != null) {
+				setDraftIntervals((current) =>
+					current.map((item, index) => (index === editorDraftIndex ? draft : item)),
+				);
+			} else {
+				setDraftIntervals((current) => [...current, draft]);
+			}
+			setEditorOpen(false);
+			return;
+		}
 
-  function pickerDateForTarget(target: PickerTarget): Date {
-    if (target === 'date') {
-      return parseAccountingDateLocal(accountingDate);
-    }
-    if (target === 'startDate' || target === 'startTime') {
-      return new Date(start ?? defaultStart());
-    }
-    return new Date(finish ?? defaultFinish(start ?? defaultStart()));
-  }
+		try {
+			if (draft.id) {
+				const row = intervals.find((item) => item.id === draft.id);
+				if (row && row.start != null && row.finish == null) {
+					// Открытый отрезок: границы только через таймер; эффективное — у тикета.
+					setEditorOpen(false);
+					return;
+				}
+				updateClosedInterval(draft.id, draft);
+			} else {
+				addIntervalFromDraft(ticketId, draft);
+			}
+			refreshIntervals();
+			setEditorOpen(false);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : 'Не удалось сохранить отрезок';
+			Alert.alert('Отрезок', message);
+		}
+	};
 
-  function pickerModeForTarget(target: PickerTarget): 'date' | 'time' {
-    return target === 'startTime' || target === 'finishTime' ? 'time' : 'date';
-  }
+	const handleEditorDelete = () => {
+		if (!editorInitial) {
+			return;
+		}
+		Alert.alert('Удалить отрезок?', '', [
+			{ text: 'Отмена', style: 'cancel' },
+			{
+				text: 'Удалить',
+				style: 'destructive',
+				onPress: () => {
+					if (!ticketId) {
+						if (editorDraftIndex != null) {
+							setDraftIntervals((current) =>
+								current.filter((_, index) => index !== editorDraftIndex),
+							);
+						}
+						setEditorOpen(false);
+						return;
+					}
+					if (editorInitial.id) {
+						const row = intervals.find((item) => item.id === editorInitial.id);
+						if (row && row.start != null && row.finish == null) {
+							cancelOpenInterval(ticketId);
+						} else {
+							deleteInterval(editorInitial.id);
+							recomputeTicketAggregates(ticketId);
+						}
+						refreshIntervals();
+					}
+					setEditorOpen(false);
+				},
+			},
+		]);
+	};
 
-  function openPicker(target: PickerTarget) {
-    if (Platform.OS === 'android') {
-      const pickerMode = pickerModeForTarget(target);
-      DateTimePickerAndroid.open({
-        value: pickerDateForTarget(target),
-        mode: pickerMode,
-        is24Hour: true,
-        onChange: (event, selected) => {
-          if (event.type !== 'set' || !selected) {
-            return;
-          }
-          applyPickerValue(target, selected);
-        },
-      });
-      return;
-    }
-    setIosPickerTarget(target);
-  }
+	const handleSave = () => {
+		setMenuOpen(false);
+		const effective = parsedEffective ?? (effectiveText.trim().length === 0 ? 0 : null);
+		if (effective == null || effective < 0) {
+			Alert.alert('Эффективное время', 'Укажите эффективное время (целое число минут ≥ 0)');
+			return;
+		}
 
-  function onIosPickerChange(event: DateTimePickerEvent, selected?: Date) {
-    if (event.type === 'dismissed' || !selected || iosPickerTarget == null) {
-      return;
-    }
-    applyPickerValue(iosPickerTarget, selected);
-  }
+		if (!ticketId) {
+			if (draftIntervals.length === 0) {
+				Alert.alert('Отрезки', 'Добавьте хотя бы один отрезок');
+				return;
+			}
+			setSaving(true);
+			try {
+				createTicketWithIntervals(
+					{ title, description, tagIds: selectedTagIds },
+					draftIntervals,
+					effective,
+				);
+				onSaved();
+			} catch (error) {
+				const message = error instanceof Error ? error.message : 'Не удалось сохранить тикет';
+				Alert.alert('Ошибка', message);
+			} finally {
+				setSaving(false);
+			}
+			return;
+		}
 
-  function handleSave() {
-    const draft = {
-      mode,
-      title,
-      description,
-      accountingMinutes: parsedMinutes,
-      accountingDate: mode === 'date' ? accountingDate : null,
-      start: mode === 'interval' ? start : null,
-      finish: mode === 'interval' ? finish : null,
-      tagIds: selectedTagIds,
-    };
+		setSaving(true);
+		try {
+			updateTicketMeta(ticketId, {
+				title,
+				description,
+				tagIds: selectedTagIds,
+				accountingMinutes: effective,
+			});
+			onSaved();
+		} catch (error) {
+			const message = error instanceof Error ? error.message : 'Не удалось сохранить тикет';
+			Alert.alert('Ошибка', message);
+		} finally {
+			setSaving(false);
+		}
+	};
 
-    const validationErrors = validateTicketDraft(draft);
-    if (validationErrors.length > 0) {
-      setErrors(validationErrors.map((code) => ERROR_LABELS[code]));
-      setMenuOpen(false);
-      return;
-    }
+	const handleDelete = () => {
+		if (!ticketId) {
+			return;
+		}
+		setMenuOpen(false);
+		Alert.alert('Удалить тикет?', 'Тикет будет скрыт из списка (мягкое удаление).', [
+			{ text: 'Отмена', style: 'cancel' },
+			{
+				text: 'Удалить',
+				style: 'destructive',
+				onPress: () => {
+					softDeleteTicket(ticketId);
+					onDeleted?.();
+				},
+			},
+		]);
+	};
 
-    setSaving(true);
-    setMenuOpen(false);
-    try {
-      if (ticketId) {
-        updateTicket(ticketId, draft);
-      } else {
-        createTicket(draft);
-      }
-      onSaved();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Не удалось сохранить тикет';
-      Alert.alert('Ошибка', message);
-    } finally {
-      setSaving(false);
-    }
-  }
+	const handleTimerToggle = () => {
+		if (!ticketId) {
+			return;
+		}
+		try {
+			if (isThisTicketRunning) {
+				stopTimer(ticketId);
+			} else {
+				startTimerOnTicket(ticketId);
+			}
+			refreshIntervals();
+		} catch (error) {
+			const message = error instanceof Error ? error.message : 'Ошибка таймера';
+			Alert.alert('Таймер', message);
+		}
+	};
 
-  function handleDelete() {
-    if (!ticketId) {
-      return;
-    }
-    setMenuOpen(false);
-    Alert.alert('Удалить тикет?', 'Тикет будет скрыт из списка (мягкое удаление).', [
-      { text: 'Отмена', style: 'cancel' },
-      {
-        text: 'Удалить',
-        style: 'destructive',
-        onPress: () => {
-          softDeleteTicket(ticketId);
-          onDeleted?.();
-        },
-      },
-    ]);
-  }
+	if (ticketId && !existing) {
+		return (
+			<View style={styles.missing}>
+				<Text style={styles.missingText}>Тикет не найден</Text>
+			</View>
+		);
+	}
 
-  if (ticketId && !existing) {
-    return (
-      <View style={styles.missing}>
-        <Text style={styles.missingText}>Тикет не найден</Text>
-      </View>
-    );
-  }
+	const stickyBottomPad = Math.max(insets.bottom, 8);
+	const editorReadOnlyBounds = Boolean(
+		editorInitial?.id &&
+		intervals.some(
+			(item) => item.id === editorInitial.id && item.start != null && item.finish == null,
+		),
+	);
 
-  const stickyBottomPad = Math.max(insets.bottom, 8);
+	return (
+		<KeyboardAvoidingView
+			style={styles.flex}
+			behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+			keyboardVerticalOffset={Platform.OS === 'ios' ? 88 : 0}
+		>
+			<View style={styles.flex} onLayout={onPagesLayout}>
+				{pageWidth > 0 ? (
+					<ScrollView
+						ref={pagesRef}
+						horizontal
+						pagingEnabled
+						showsHorizontalScrollIndicator={false}
+						keyboardShouldPersistTaps="handled"
+						decelerationRate="fast"
+						snapToInterval={pageWidth}
+						snapToAlignment="start"
+						disableIntervalMomentum
+						onMomentumScrollEnd={onPagesMomentumEnd}
+					>
+						{/* Page 1: title + description */}
+						<ScrollView
+							style={{ width: pageWidth }}
+							contentContainerStyle={[styles.page, { paddingBottom: 24 + keyboardHeight }]}
+							keyboardShouldPersistTaps="handled"
+						>
+							<Text style={styles.label}>Заголовок</Text>
+							<TextInput
+								style={styles.input}
+								value={title}
+								onChangeText={setTitle}
+								placeholder="Необязательно"
+							/>
+							<Text style={styles.label}>Описание</Text>
+							<TextInput
+								style={[styles.input, styles.multiline]}
+								value={description}
+								onChangeText={setDescription}
+								placeholder="Необязательно"
+								multiline
+							/>
+						</ScrollView>
 
-  return (
-    <KeyboardAvoidingView
-      style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 88 : 0}
-    >
-      <View style={styles.flex}>
-        <ScrollView
-          ref={scrollRef}
-          style={styles.flex}
-          contentContainerStyle={[styles.content, { paddingBottom: 24 + keyboardHeight }]}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="none"
-        >
-          <Text style={styles.label}>Заголовок</Text>
-          <TextInput
-            style={styles.input}
-            value={title}
-            onChangeText={setTitle}
-            placeholder="Необязательно"
-          />
+						{/* Page 2: intervals + effective */}
+						<ScrollView
+							style={{ width: pageWidth }}
+							contentContainerStyle={[styles.page, { paddingBottom: 24 + keyboardHeight }]}
+							keyboardShouldPersistTaps="handled"
+						>
+							<Text style={styles.label}>Отрезки</Text>
+							{displayIntervals.length === 0 ? (
+								<Text style={styles.hint}>Пока нет отрезков</Text>
+							) : (
+								displayIntervals.map((interval, index) => {
+									const key = 'id' in interval && interval.id ? interval.id : `draft-${index}`;
+									const open =
+										interval.start != null &&
+										(interval.finish == null || interval.finish === undefined);
+									return (
+										<Pressable
+											key={key}
+											style={[styles.intervalRow, open && styles.intervalRowOpen]}
+											onPress={() => openEditInterval(interval as IntervalEditorValue, index)}
+										>
+											<Text style={styles.intervalText}>{formatIntervalSummary(interval)}</Text>
+											{open && isThisTicketRunning && activeForTicket ? (
+												<Text style={styles.intervalElapsed}>
+													{formatElapsed(activeForTicket.startedAt, nowMs)}
+												</Text>
+											) : null}
+										</Pressable>
+									);
+								})
+							)}
+							<Pressable style={styles.addIntervalButton} onPress={openCreateInterval}>
+								<Text style={styles.addIntervalButtonText}>Добавить отрезок</Text>
+							</Pressable>
 
-          <Text style={styles.label}>Описание</Text>
-          <TextInput
-            style={[styles.input, styles.multiline]}
-            value={description}
-            onChangeText={setDescription}
-            placeholder="Необязательно"
-            multiline
-          />
+							<Text style={styles.label}>Эффективное время</Text>
+							<View style={styles.inputJoin}>
+								<TextInput
+									style={[
+										styles.input,
+										styles.inputJoinField,
+										!showDurationFill ? styles.inputJoinFieldSolo : null,
+									]}
+									value={effectiveText}
+									onChangeText={setEffectiveText}
+									placeholder="90, 1:30, 95 минут"
+									autoCapitalize="none"
+									autoCorrect={false}
+								/>
+								{showDurationFill ? (
+									<Pressable
+										style={styles.inputJoinButton}
+										onPress={() => setEffectiveText(formatMinutes(durationSum))}
+										accessibilityRole="button"
+										accessibilityLabel={`Подставить ${formatMinutes(durationSum)}`}
+									>
+										<Text style={styles.inputJoinButtonText}>{formatMinutes(durationSum)}</Text>
+									</Pressable>
+								) : null}
+							</View>
+						</ScrollView>
 
-          <View style={styles.carouselSection} onLayout={onCarouselLayout}>
-            {carouselWidth > 0 ? (
-              <ScrollView
-                ref={carouselRef}
-                key={`carousel-${carouselWidth}-${ticketId ?? 'new'}-${existing ? ticketToMode(existing) : 'date'}`}
-                horizontal
-                pagingEnabled
-                nestedScrollEnabled
-                showsHorizontalScrollIndicator={false}
-                onMomentumScrollEnd={onCarouselMomentumEnd}
-                keyboardShouldPersistTaps="handled"
-                decelerationRate="fast"
-                snapToInterval={carouselWidth}
-                snapToAlignment="start"
-                disableIntervalMomentum
-                contentOffset={{
-                  x: (existing ? ticketToMode(existing) : 'date') === 'interval' ? carouselWidth : 0,
-                  y: 0,
-                }}
-              >
-                <View style={[styles.carouselPage, { width: carouselWidth }]}>
-                  <Text style={styles.subLabel}>
-                    {labelWithWeekday('Дата учета', accountingWeekdayDate)}
-                  </Text>
-                  <Pressable style={styles.pickerButton} onPress={() => openPicker('date')}>
-                    <Text style={styles.pickerButtonText}>{accountingDate}</Text>
-                  </Pressable>
-                </View>
+						{/* Page 3: tags */}
+						<ScrollView
+							style={{ width: pageWidth }}
+							contentContainerStyle={[styles.page, { paddingBottom: 24 + keyboardHeight }]}
+							keyboardShouldPersistTaps="handled"
+						>
+							<Text style={styles.label}>Теги</Text>
+							<TextInput
+								style={styles.input}
+								value={tagQuery}
+								onChangeText={setTagQuery}
+								placeholder="Найти или создать тег"
+								autoCapitalize="none"
+								autoCorrect={false}
+								onFocus={() => {
+									tagFieldFocusedRef.current = true;
+									setTagFieldFocused(true);
+								}}
+								onBlur={() => {
+									tagFieldFocusedRef.current = false;
+									setTimeout(() => setTagFieldFocused(false), 150);
+								}}
+								onSubmitEditing={() => {
+									if (showCreateOption) {
+										createTagFromQuery();
+									} else if (suggestions[0]) {
+										selectTag(suggestions[0]);
+									}
+								}}
+								returnKeyType="done"
+							/>
+							{showSuggestions ? (
+								<View style={styles.suggestions}>
+									{suggestions.map((tag) => (
+										<Pressable
+											key={tag.id}
+											style={styles.suggestionRow}
+											onPress={() => selectTag(tag)}
+										>
+											<Text style={styles.suggestionText}>{tag.name}</Text>
+										</Pressable>
+									))}
+									{showCreateOption ? (
+										<Pressable style={styles.suggestionRow} onPress={createTagFromQuery}>
+											<Text style={styles.suggestionCreate}>
+												Создать «{normalizeTagName(tagQuery)}»
+											</Text>
+										</Pressable>
+									) : null}
+								</View>
+							) : null}
+							{selectedTags.length > 0 ? (
+								<View style={styles.tagsWrap}>
+									{selectedTags.map((tag) => (
+										<Pressable
+											key={tag.id}
+											onPress={() => removeTag(tag.id)}
+											style={[styles.tagChip, styles.tagChipSelected]}
+										>
+											<Text style={[styles.tagChipText, styles.tagChipTextSelected]}>
+												{tag.name} ×
+											</Text>
+										</Pressable>
+									))}
+								</View>
+							) : null}
+						</ScrollView>
+					</ScrollView>
+				) : (
+					<View style={styles.flex} />
+				)}
 
-                <View style={[styles.carouselPage, { width: carouselWidth }]}>
-                  <Text style={styles.subLabel}>{labelWithWeekday('Старт', startDate)}</Text>
-                  <View style={styles.dateTimeRow}>
-                    <Pressable
-                      style={[styles.pickerButton, styles.dateButton]}
-                      onPress={() => openPicker('startDate')}
-                    >
-                      <Text style={styles.pickerButtonText}>
-                        {start != null ? formatDatePart(start) : 'Дата'}
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      style={[styles.pickerButton, styles.timeButton]}
-                      onPress={() => openPicker('startTime')}
-                    >
-                      <Text style={styles.pickerButtonText}>
-                        {start != null ? formatTimePart(start) : 'Время'}
-                      </Text>
-                    </Pressable>
-                  </View>
+				<View style={[styles.stickyFooter, { paddingBottom: stickyBottomPad }]}>
+					<View style={styles.footerRow}>
+						{ticketId ? (
+							<Pressable
+								style={[styles.timerFooterButton, saving && styles.saveButtonDisabled]}
+								onPress={handleTimerToggle}
+								accessibilityRole="button"
+								accessibilityLabel={isThisTicketRunning ? 'Остановить таймер' : 'Запустить таймер'}
+							>
+								<Ionicons name={isThisTicketRunning ? 'pause' : 'play'} size={20} color="#fff" />
+							</Pressable>
+						) : null}
+						<Pressable
+							style={[
+								styles.saveButton,
+								saving && styles.saveButtonDisabled,
+								styles.saveButtonFlex,
+							]}
+							onPress={handleSave}
+							disabled={saving}
+						>
+							<Text style={styles.saveButtonText}>{saving ? 'Сохранение…' : 'Сохранить'}</Text>
+						</Pressable>
+					</View>
+				</View>
+			</View>
 
-                  <Text style={styles.subLabel}>{labelWithWeekday('Финиш', finishDate)}</Text>
-                  <View style={styles.dateTimeRow}>
-                    <Pressable
-                      style={[styles.pickerButton, styles.dateButton]}
-                      onPress={() => openPicker('finishDate')}
-                    >
-                      <Text style={styles.pickerButtonText}>
-                        {finish != null ? formatDatePart(finish) : 'Дата'}
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      style={[styles.pickerButton, styles.timeButton]}
-                      onPress={() => openPicker('finishTime')}
-                    >
-                      <Text style={styles.pickerButtonText}>
-                        {finish != null ? formatTimePart(finish) : 'Время'}
-                      </Text>
-                    </Pressable>
-                  </View>
-                </View>
-              </ScrollView>
-            ) : (
-              <View style={styles.carouselPlaceholder} />
-            )}
-          </View>
+			{editorOpen ? (
+				<IntervalEditorModal
+					key={`${editorInitial?.id ?? 'new'}-${editorDraftIndex ?? 'x'}`}
+					visible
+					initial={editorInitial}
+					readOnlyBounds={editorReadOnlyBounds}
+					onClose={() => setEditorOpen(false)}
+					onSave={handleEditorSave}
+					onDelete={editorInitial?.id || editorDraftIndex != null ? handleEditorDelete : undefined}
+				/>
+			) : null}
 
-          <Text style={styles.label}>Учтенное время</Text>
-          <View style={styles.inputJoin}>
-            <TextInput
-              style={[
-                styles.input,
-                styles.inputJoinField,
-                !showPhysicalFillButton ? styles.inputJoinFieldSolo : null,
-              ]}
-              value={minutesText}
-              onChangeText={setMinutesText}
-              placeholder="90, 1:30, 95 минут, 1 час - 15 мин"
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            {showPhysicalFillButton && physical != null ? (
-              <Pressable
-                style={styles.inputJoinButton}
-                onPress={() => setMinutesText(formatMinutes(physical))}
-                accessibilityRole="button"
-                accessibilityLabel={`Подставить ${formatMinutes(physical)}`}
-              >
-                <Text style={styles.inputJoinButtonText}>{formatMinutes(physical)}</Text>
-              </Pressable>
-            ) : null}
-          </View>
-          {showPhysicalWarning ? (
-            <Text style={styles.warning}>
-              Учтенное время больше физического интервала. Можно сохранить.
-            </Text>
-          ) : null}
-
-          <Text style={styles.label}>Теги</Text>
-          <TextInput
-            style={styles.input}
-            value={tagQuery}
-            onChangeText={setTagQuery}
-            placeholder="Найти или создать тег"
-            autoCapitalize="none"
-            autoCorrect={false}
-            onFocus={() => {
-              tagFieldFocusedRef.current = true;
-              setTagFieldFocused(true);
-              setTimeout(() => {
-                scrollRef.current?.scrollToEnd({ animated: true });
-              }, 120);
-            }}
-            onBlur={() => {
-              tagFieldFocusedRef.current = false;
-              setTimeout(() => setTagFieldFocused(false), 150);
-            }}
-            onSubmitEditing={() => {
-              if (showCreateOption) {
-                createTagFromQuery();
-              } else if (suggestions[0]) {
-                selectTag(suggestions[0]);
-              }
-            }}
-            returnKeyType="done"
-          />
-          {showSuggestions ? (
-            <View style={styles.suggestions}>
-              {suggestions.map((tag) => (
-                <Pressable key={tag.id} style={styles.suggestionRow} onPress={() => selectTag(tag)}>
-                  <Text style={styles.suggestionText}>{tag.name}</Text>
-                </Pressable>
-              ))}
-              {showCreateOption ? (
-                <Pressable style={styles.suggestionRow} onPress={createTagFromQuery}>
-                  <Text style={styles.suggestionCreate}>
-                    Создать «{normalizeTagName(tagQuery)}»
-                  </Text>
-                </Pressable>
-              ) : null}
-              {suggestions.length === 0 && !showCreateOption ? (
-                <Text style={styles.suggestionEmpty}>Нет подходящих тегов</Text>
-              ) : null}
-            </View>
-          ) : null}
-          {selectedTags.length > 0 ? (
-            <View style={styles.tagsWrap}>
-              {selectedTags.map((tag) => (
-                <Pressable
-                  key={tag.id}
-                  onPress={() => removeTag(tag.id)}
-                  style={[styles.tagChip, styles.tagChipSelected]}
-                >
-                  <Text style={[styles.tagChipText, styles.tagChipTextSelected]}>
-                    {tag.name} ×
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          ) : null}
-
-          {errors.length > 0 ? (
-            <View style={styles.errors}>
-              {errors.map((error) => (
-                <Text key={error} style={styles.errorText}>
-                  {error}
-                </Text>
-              ))}
-            </View>
-          ) : null}
-
-          {Platform.OS === 'ios' && iosPickerTarget != null ? (
-            <View style={styles.pickerContainer}>
-              <Pressable style={styles.pickerDone} onPress={() => setIosPickerTarget(null)}>
-                <Text style={styles.pickerDoneText}>Готово</Text>
-              </Pressable>
-              <DateTimePicker
-                value={pickerDateForTarget(iosPickerTarget)}
-                mode={pickerModeForTarget(iosPickerTarget)}
-                onChange={onIosPickerChange}
-                display="spinner"
-              />
-            </View>
-          ) : null}
-        </ScrollView>
-
-        <View style={[styles.stickyFooter, { paddingBottom: stickyBottomPad }]}>
-          <Pressable
-            style={[styles.saveButton, saving && styles.saveButtonDisabled]}
-            onPress={handleSave}
-            disabled={saving}
-          >
-            <Text style={styles.saveButtonText}>{saving ? 'Сохранение…' : 'Сохранить'}</Text>
-          </Pressable>
-        </View>
-      </View>
-
-      <Modal
-        visible={menuOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setMenuOpen(false)}
-      >
-        <View style={styles.menuBackdrop}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setMenuOpen(false)} />
-          <View style={styles.menuSheet}>
-            <Pressable style={styles.menuItem} onPress={handleSave} disabled={saving}>
-              <Text style={styles.menuItemText}>{saving ? 'Сохранение…' : 'Сохранить'}</Text>
-            </Pressable>
-            {ticketId ? (
-              <Pressable style={styles.menuItem} onPress={handleDelete}>
-                <Text style={styles.menuItemDanger}>Удалить</Text>
-              </Pressable>
-            ) : null}
-            <Pressable style={styles.menuItem} onPress={() => setMenuOpen(false)}>
-              <Text style={styles.menuItemMuted}>Отмена</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
-    </KeyboardAvoidingView>
-  );
+			<Modal
+				visible={menuOpen}
+				transparent
+				animationType="fade"
+				onRequestClose={() => setMenuOpen(false)}
+			>
+				<View style={styles.menuBackdrop}>
+					<Pressable style={StyleSheet.absoluteFill} onPress={() => setMenuOpen(false)} />
+					<View style={styles.menuSheet}>
+						<Pressable style={styles.menuItem} onPress={handleSave} disabled={saving}>
+							<Text style={styles.menuItemText}>{saving ? 'Сохранение…' : 'Сохранить'}</Text>
+						</Pressable>
+						{ticketId && isThisTicketRunning ? (
+							<Pressable
+								style={styles.menuItem}
+								onPress={() => {
+									setMenuOpen(false);
+									Alert.alert('Отменить текущий отрезок?', 'Время этого запуска не сохранится.', [
+										{ text: 'Нет', style: 'cancel' },
+										{
+											text: 'Отменить',
+											style: 'destructive',
+											onPress: () => {
+												cancelOpenInterval(ticketId);
+												refreshIntervals();
+											},
+										},
+									]);
+								}}
+							>
+								<Text style={styles.menuItemDanger}>Отменить текущий отрезок</Text>
+							</Pressable>
+						) : null}
+						{ticketId ? (
+							<Pressable style={styles.menuItem} onPress={handleDelete}>
+								<Text style={styles.menuItemDanger}>Удалить</Text>
+							</Pressable>
+						) : null}
+						<Pressable style={styles.menuItem} onPress={() => setMenuOpen(false)}>
+							<Text style={styles.menuItemMuted}>Отмена</Text>
+						</Pressable>
+					</View>
+				</View>
+			</Modal>
+		</KeyboardAvoidingView>
+	);
 }
 
 const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-    backgroundColor: '#fff',
-  },
-  content: {
-    padding: 16,
-    backgroundColor: '#fff',
-  },
-  missing: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  missingText: {
-    fontSize: 16,
-    color: '#6b7280',
-  },
-  headerMenuButton: {
-    marginRight: 12,
-    padding: 4,
-  },
-  label: {
-    marginTop: 12,
-    marginBottom: 6,
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#111827',
-  },
-  subLabel: {
-    marginTop: 8,
-    marginBottom: 6,
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#374151',
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: '#d1d5db',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 16,
-    color: '#111827',
-    backgroundColor: '#fff',
-  },
-  inputJoin: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    width: '100%',
-  },
-  inputJoinField: {
-    flex: 1,
-    minWidth: 0,
-    borderTopRightRadius: 0,
-    borderBottomRightRadius: 0,
-  },
-  inputJoinFieldSolo: {
-    borderTopRightRadius: 8,
-    borderBottomRightRadius: 8,
-  },
-  inputJoinButton: {
-    borderWidth: 1,
-    borderLeftWidth: 0,
-    borderColor: '#d1d5db',
-    borderTopRightRadius: 8,
-    borderBottomRightRadius: 8,
-    paddingHorizontal: 12,
-    justifyContent: 'center',
-    backgroundColor: '#f3f4f6',
-  },
-  inputJoinButtonText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#111827',
-    fontVariant: ['tabular-nums'],
-  },
-  multiline: {
-    minHeight: 80,
-    textAlignVertical: 'top',
-  },
-  carouselSection: {
-    marginTop: 16,
-    borderWidth: 1,
-    borderColor: '#e5e7eb',
-    borderRadius: 10,
-    overflow: 'hidden',
-    backgroundColor: '#f9fafb',
-  },
-  carouselPage: {
-    paddingHorizontal: 12,
-    paddingTop: 4,
-    paddingBottom: 14,
-  },
-  carouselPlaceholder: {
-    height: 88,
-  },
-  dateTimeRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  dateButton: {
-    flex: 3,
-  },
-  timeButton: {
-    flex: 2,
-  },
-  pickerButton: {
-    borderWidth: 1,
-    borderColor: '#d1d5db',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    backgroundColor: '#fff',
-  },
-  pickerButtonText: {
-    fontSize: 16,
-    color: '#111827',
-    fontVariant: ['tabular-nums'],
-  },
-  warning: {
-    marginTop: 8,
-    fontSize: 13,
-    color: '#b45309',
-  },
-  tagsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 10,
-  },
-  tagChip: {
-    borderWidth: 1,
-    borderColor: '#d1d5db',
-    borderRadius: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    backgroundColor: '#fff',
-  },
-  tagChipSelected: {
-    backgroundColor: '#111827',
-    borderColor: '#111827',
-  },
-  tagChipText: {
-    fontSize: 14,
-    color: '#374151',
-  },
-  tagChipTextSelected: {
-    color: '#fff',
-  },
-  suggestions: {
-    marginTop: 4,
-    borderWidth: 1,
-    borderColor: '#e5e7eb',
-    borderRadius: 8,
-    overflow: 'hidden',
-  },
-  suggestionRow: {
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#e5e7eb',
-    backgroundColor: '#fff',
-  },
-  suggestionText: {
-    fontSize: 15,
-    color: '#111827',
-  },
-  suggestionCreate: {
-    fontSize: 15,
-    color: '#2563eb',
-    fontWeight: '500',
-  },
-  suggestionEmpty: {
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    fontSize: 14,
-    color: '#6b7280',
-  },
-  errors: {
-    marginTop: 16,
-    gap: 4,
-  },
-  errorText: {
-    color: '#b91c1c',
-    fontSize: 13,
-  },
-  stickyFooter: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#e5e7eb',
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    backgroundColor: '#fff',
-  },
-  saveButton: {
-    backgroundColor: '#111827',
-    borderRadius: 10,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  saveButtonDisabled: {
-    opacity: 0.6,
-  },
-  saveButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  pickerContainer: {
-    marginTop: 16,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#e5e7eb',
-    paddingTop: 8,
-  },
-  pickerDone: {
-    alignSelf: 'flex-end',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  pickerDoneText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#2563eb',
-  },
-  menuBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.35)',
-    justifyContent: 'flex-end',
-  },
-  menuSheet: {
-    backgroundColor: '#fff',
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-    paddingBottom: 24,
-    overflow: 'hidden',
-    zIndex: 1,
-  },
-  menuItem: {
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#e5e7eb',
-  },
-  menuItemText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#111827',
-  },
-  menuItemDanger: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#b91c1c',
-  },
-  menuItemMuted: {
-    fontSize: 16,
-    color: '#6b7280',
-  },
+	flex: { flex: 1, backgroundColor: '#fff' },
+	page: { padding: 16 },
+	missing: {
+		flex: 1,
+		alignItems: 'center',
+		justifyContent: 'center',
+		padding: 24,
+	},
+	missingText: { fontSize: 16, color: '#6b7280' },
+	headerMenuButton: { marginRight: 12, padding: 4 },
+	label: {
+		marginTop: 12,
+		marginBottom: 6,
+		fontSize: 14,
+		fontWeight: '600',
+		color: '#111827',
+	},
+	input: {
+		borderWidth: 1,
+		borderColor: '#d1d5db',
+		borderRadius: 8,
+		paddingHorizontal: 12,
+		paddingVertical: 10,
+		fontSize: 16,
+		color: '#111827',
+		backgroundColor: '#fff',
+	},
+	multiline: { minHeight: 120, textAlignVertical: 'top' },
+	hint: { fontSize: 14, color: '#6b7280', marginBottom: 8 },
+	intervalRow: {
+		borderWidth: 1,
+		borderColor: '#e5e7eb',
+		borderRadius: 8,
+		paddingHorizontal: 12,
+		paddingVertical: 12,
+		marginBottom: 8,
+		backgroundColor: '#f9fafb',
+		flexDirection: 'row',
+		justifyContent: 'space-between',
+		alignItems: 'center',
+		gap: 8,
+	},
+	intervalRowOpen: {
+		backgroundColor: '#eff6ff',
+		borderColor: '#bfdbfe',
+	},
+	intervalText: {
+		flex: 1,
+		fontSize: 14,
+		color: '#111827',
+		fontVariant: ['tabular-nums'],
+	},
+	intervalElapsed: {
+		fontSize: 13,
+		fontWeight: '600',
+		color: '#1d4ed8',
+		fontVariant: ['tabular-nums'],
+	},
+	addIntervalButton: {
+		borderWidth: 1,
+		borderColor: '#d1d5db',
+		borderRadius: 8,
+		paddingVertical: 12,
+		alignItems: 'center',
+		marginBottom: 8,
+		backgroundColor: '#fff',
+	},
+	addIntervalButtonText: {
+		fontSize: 15,
+		fontWeight: '600',
+		color: '#2563eb',
+	},
+	inputJoin: { flexDirection: 'row', alignItems: 'stretch' },
+	inputJoinField: {
+		flex: 1,
+		minWidth: 0,
+		borderTopRightRadius: 0,
+		borderBottomRightRadius: 0,
+	},
+	inputJoinFieldSolo: {
+		borderTopRightRadius: 8,
+		borderBottomRightRadius: 8,
+	},
+	inputJoinButton: {
+		borderWidth: 1,
+		borderLeftWidth: 0,
+		borderColor: '#d1d5db',
+		borderTopRightRadius: 8,
+		borderBottomRightRadius: 8,
+		paddingHorizontal: 12,
+		justifyContent: 'center',
+		backgroundColor: '#f3f4f6',
+	},
+	inputJoinButtonText: {
+		fontSize: 14,
+		fontWeight: '600',
+		color: '#111827',
+		fontVariant: ['tabular-nums'],
+	},
+	tagsWrap: {
+		flexDirection: 'row',
+		flexWrap: 'wrap',
+		gap: 8,
+		marginTop: 10,
+	},
+	tagChip: {
+		borderWidth: 1,
+		borderColor: '#d1d5db',
+		borderRadius: 16,
+		paddingHorizontal: 12,
+		paddingVertical: 6,
+		backgroundColor: '#fff',
+	},
+	tagChipSelected: {
+		backgroundColor: '#111827',
+		borderColor: '#111827',
+	},
+	tagChipText: { fontSize: 14, color: '#374151' },
+	tagChipTextSelected: { color: '#fff' },
+	suggestions: {
+		marginTop: 4,
+		borderWidth: 1,
+		borderColor: '#e5e7eb',
+		borderRadius: 8,
+		overflow: 'hidden',
+	},
+	suggestionRow: {
+		paddingHorizontal: 12,
+		paddingVertical: 12,
+		borderBottomWidth: StyleSheet.hairlineWidth,
+		borderBottomColor: '#e5e7eb',
+		backgroundColor: '#fff',
+	},
+	suggestionText: { fontSize: 15, color: '#111827' },
+	suggestionCreate: { fontSize: 15, color: '#2563eb', fontWeight: '500' },
+	stickyFooter: {
+		borderTopWidth: StyleSheet.hairlineWidth,
+		borderTopColor: '#e5e7eb',
+		paddingHorizontal: 16,
+		paddingTop: 10,
+		backgroundColor: '#fff',
+	},
+	footerRow: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: 10,
+	},
+	timerFooterButton: {
+		backgroundColor: '#2563eb',
+		borderRadius: 10,
+		paddingVertical: 14,
+		paddingHorizontal: 16,
+		alignItems: 'center',
+		justifyContent: 'center',
+	},
+	saveButton: {
+		backgroundColor: '#111827',
+		borderRadius: 10,
+		paddingVertical: 14,
+		alignItems: 'center',
+	},
+	saveButtonFlex: { flex: 1 },
+	saveButtonDisabled: { opacity: 0.6 },
+	saveButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+	menuBackdrop: {
+		flex: 1,
+		backgroundColor: 'rgba(0,0,0,0.35)',
+		justifyContent: 'flex-end',
+	},
+	menuSheet: {
+		backgroundColor: '#fff',
+		borderTopLeftRadius: 16,
+		borderTopRightRadius: 16,
+		paddingBottom: 24,
+		overflow: 'hidden',
+		zIndex: 1,
+	},
+	menuItem: {
+		paddingHorizontal: 20,
+		paddingVertical: 16,
+		borderBottomWidth: StyleSheet.hairlineWidth,
+		borderBottomColor: '#e5e7eb',
+	},
+	menuItemText: { fontSize: 16, fontWeight: '600', color: '#111827' },
+	menuItemDanger: { fontSize: 16, fontWeight: '600', color: '#b91c1c' },
+	menuItemMuted: { fontSize: 16, color: '#6b7280' },
 });

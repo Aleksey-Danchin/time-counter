@@ -1,0 +1,50 @@
+---
+description: Табы вместо пробелов; стрелочные функции внутри компонентов; Prettier — источник правды по форматированию
+alwaysApply: true
+---
+
+# Code Style
+
+## Отступы — табы
+
+В исходниках TypeScript/JavaScript/TSX используем **табы**, не пробелы.
+
+- Конфиг: [`.prettierrc`](.prettierrc) → `useTabs: true`, `tabWidth: 2`
+- Редактор: [`.editorconfig`](.editorconfig) → `indent_style = tab` для кода
+- После правок в серии файлов: `npm run format` (или format затронутых путей)
+- Markdown / JSON / YAML в репо могут оставаться на пробелах (см. `.editorconfig`)
+
+Не смешивать табы и пробелы для отступов в одном файле. Не переключать проект обратно на spaces без явного решения.
+
+## Стрелочные функции в теле компонентов
+
+Внутри React-компонентов (и кастомных хуков) локальные обработчики и вложенные функции — **стрелки**, не `function`-declaration:
+
+```tsx
+// ✅
+export function TicketForm() {
+	const handleSave = () => {
+		// ...
+	};
+
+	const onCarouselLayout = (event: LayoutChangeEvent) => {
+		// ...
+	};
+}
+
+// ❌
+export function TicketForm() {
+	function handleSave() {
+		// ...
+	}
+}
+```
+
+Сам **экспорт компонента** и чистые утилиты в `*.utils.ts` могут оставаться `export function Name()` — это нормально.
+
+Для колбэков в JSX тоже предпочтительны стрелки: `onPress={() => ...}` / уже объявленная `const onPress = () => ...`.
+
+## Prettier и ESLint
+
+- Форматирование — Prettier; ESLint не спорит с ним (`eslint-config-prettier`).
+- Не править отступы «на глаз» в обход Prettier.
