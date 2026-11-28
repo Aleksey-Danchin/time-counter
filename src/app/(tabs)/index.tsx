@@ -1,18 +1,25 @@
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { router } from 'expo-router';
 import { useMemo } from 'react';
-import { Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 
 import { DayHeader } from '$components/ticket/DayHeader';
 import { TicketListItem } from '$components/ticket/TicketListItem';
-import { activeTimerLiveSelect } from '$db/activeTimer';
+import { activeTimerLiveSelect, stopTimer } from '$db/activeTimer';
 import { loadTagsForTicketIds, ticketsLiveSelect } from '$db/tickets';
 import { groupTicketsByDay } from '$lib/tickets.utils';
 
 export default function TicketsScreen() {
   const { data: ticketRows } = useLiveQuery(ticketsLiveSelect());
   const { data: timerRows } = useLiveQuery(activeTimerLiveSelect());
-  const activeTimer = timerRows?.[0] ?? null;
+
+  const timersByTicket = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const row of timerRows ?? []) {
+      map.set(row.ticketId, row.startedAt);
+    }
+    return map;
+  }, [timerRows]);
 
   const ticketsWithTags = useMemo(() => {
     const rows = ticketRows ?? [];
@@ -24,6 +31,15 @@ export default function TicketsScreen() {
   }, [ticketRows]);
 
   const sections = useMemo(() => groupTicketsByDay(ticketsWithTags), [ticketsWithTags]);
+
+  function handleStop(ticketId: string) {
+    try {
+      stopTimer(ticketId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Не удалось остановить таймер';
+      Alert.alert('Таймер', message);
+    }
+  }
 
   return (
     <View style={styles.screen}>
@@ -41,15 +57,17 @@ export default function TicketsScreen() {
             <DayHeader date={section.date} totalMinutes={section.totalMinutes} />
           )}
           renderItem={({ item }) => {
-            const isRunning = activeTimer?.ticketId === item.id;
+            const startedAt = timersByTicket.get(item.id);
+            const isRunning = startedAt != null;
             return (
               <TicketListItem
                 title={item.title}
                 tags={item.tags}
                 accountingMinutes={item.accountingMinutes}
                 isRunning={isRunning}
-                runningStartedAt={isRunning ? activeTimer.startedAt : null}
+                runningStartedAt={startedAt ?? null}
                 onPress={() => router.push(`/ticket/${item.id}`)}
+                onStop={isRunning ? () => handleStop(item.id) : undefined}
               />
             );
           }}

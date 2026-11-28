@@ -1,4 +1,5 @@
 import { accountingDateFromStart } from './dates.utils';
+import { physicalMinutes } from './tickets.utils';
 
 export type IntervalLike = {
   start: number | null;
@@ -7,9 +8,32 @@ export type IntervalLike = {
   accountingDate: string;
 };
 
-/** Сумма учтённых минут по отрезкам. */
+/** Сумма эффективных минут по отрезкам (поле accounting_minutes). */
 export function sumIntervalMinutes(intervals: { accountingMinutes: number }[]): number {
   return intervals.reduce((sum, interval) => sum + interval.accountingMinutes, 0);
+}
+
+/**
+ * Сумма длительностей для join-кнопки эффективного времени тикета:
+ * sf (есть start и finish) → physicalMinutes; d (оба null) → accountingMinutes;
+ * открытый sf (finish null) → 0.
+ */
+export function sumIntervalDurations(
+  intervals: {
+    start: number | null;
+    finish: number | null;
+    accountingMinutes: number;
+  }[],
+): number {
+  return intervals.reduce((sum, interval) => {
+    if (interval.start != null && interval.finish != null) {
+      return sum + (physicalMinutes(interval.start, interval.finish) ?? 0);
+    }
+    if (interval.start == null && interval.finish == null) {
+      return sum + interval.accountingMinutes;
+    }
+    return sum;
+  }, 0);
 }
 
 /**

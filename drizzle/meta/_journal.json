@@ -22,6 +22,13 @@
       "when": 1795864702866,
       "tag": "0002_ticket_intervals",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1795866280665,
+      "tag": "0003_multi_active_timer",
+      "breakpoints": true
     }
   ]
 }

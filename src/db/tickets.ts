@@ -29,6 +29,8 @@ export type TicketMetaDraft = {
   title?: string | null;
   description?: string | null;
   tagIds: string[];
+  /** Эффективное время тикета; если задано — пишется как есть (не пересчитывается из отрезков). */
+  accountingMinutes?: number | null;
 };
 
 /** Черновик ручного создания: метаданные + первый отрезок. */
@@ -149,16 +151,25 @@ export function updateTicketMeta(id: string, draft: TicketMetaDraft): TicketWith
 
   const meta = normalizeMeta(draft);
   const now = nowUtcMs();
+  const patch: {
+    title: string | null;
+    description: string | null;
+    updatedAt: number;
+    accountingMinutes?: number;
+  } = {
+    title: meta.title,
+    description: meta.description,
+    updatedAt: now,
+  };
+  if (draft.accountingMinutes != null) {
+    if (!Number.isInteger(draft.accountingMinutes) || draft.accountingMinutes < 0) {
+      throw new Error('Effective minutes must be a non-negative integer');
+    }
+    patch.accountingMinutes = draft.accountingMinutes;
+  }
 
   db.transaction((tx) => {
-    tx.update(tickets)
-      .set({
-        title: meta.title,
-        description: meta.description,
-        updatedAt: now,
-      })
-      .where(eq(tickets.id, id))
-      .run();
+    tx.update(tickets).set(patch).where(eq(tickets.id, id)).run();
 
     tx.delete(ticketTags).where(eq(ticketTags.ticketId, id)).run();
     tx.insert(ticketTags)
@@ -171,6 +182,69 @@ export function updateTicketMeta(id: string, draft: TicketMetaDraft): TicketWith
     throw new Error('Failed to read updated ticket');
   }
   return updated;
+}
+
+/** Создать тикет с несколькими отрезками (черновики из формы create). */
+export function createTicketWithIntervals(
+  meta: TicketMetaDraft,
+  intervalDrafts: IntervalDraft[],
+  effectiveMinutes: number,
+): TicketWithTags {
+  if (intervalDrafts.length === 0) {
+    throw new Error('At least one interval is required');
+  }
+  for (const draft of intervalDrafts) {
+    assertValidInterval(draft);
+  }
+  if (!Number.isInteger(effectiveMinutes) || effectiveMinutes <= 0) {
+    throw new Error('Effective minutes must be a positive integer');
+  }
+
+  const normalized = normalizeMeta(meta);
+  const now = nowUtcMs();
+  const id = newId();
+  const first = intervalDrafts[0]!;
+  const accountingDate =
+    first.mode === 'interval'
+      ? accountingDateForInterval(first.start ?? null, toAccountingDate(new Date()))
+      : first.accountingDate!.trim();
+
+  db.transaction((tx) => {
+    tx.insert(tickets)
+      .values({
+        id,
+        title: normalized.title,
+        description: normalized.description,
+        accountingMinutes: effectiveMinutes,
+        accountingDate,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      })
+      .run();
+
+    tx.insert(ticketTags)
+      .values(normalized.tagIds.map((tagId) => ({ ticketId: id, tagId })))
+      .run();
+  });
+
+  for (const draft of intervalDrafts) {
+    addIntervalFromDraft(id, draft);
+  }
+
+  db.update(tickets)
+    .set({
+      accountingMinutes: effectiveMinutes,
+      updatedAt: nowUtcMs(),
+    })
+    .where(eq(tickets.id, id))
+    .run();
+
+  const created = getTicket(id);
+  if (!created) {
+    throw new Error('Failed to read created ticket');
+  }
+  return created;
 }
 
 export function createTicket(draft: TicketCreateDraft): TicketWithTags {
