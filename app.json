@@ -1,44 +1,40 @@
 {
-  "expo": {
-    "name": "Time Counter",
-    "slug": "time-counter",
-    "scheme": "timecounter",
-    "version": "1.0.0",
-    "orientation": "portrait",
-    "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
-    "ios": {
-      "supportsTablet": true
-    },
-    "android": {
-      "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
-      },
-      "predictiveBackGestureEnabled": false,
-      "package": "com.alekseydanchin.timecounter",
-      "softwareKeyboardLayoutMode": "resize"
-    },
-    "web": {
-      "favicon": "./assets/favicon.png"
-    },
-    "plugins": [
-      "expo-router",
-      "expo-dev-client",
-      "@react-native-community/datetimepicker"
-    ],
-    "extra": {
-      "router": {
-        "asyncRoutes": {
-          "web": true
-        }
-      },
-      "eas": {
-        "projectId": "48de10f0-cd6d-46f2-b6a8-ef564355d00a"
-      }
-    },
-    "owner": "alekseydanchin"
-  }
+	"expo": {
+		"name": "Time Counter",
+		"slug": "time-counter",
+		"scheme": "timecounter",
+		"version": "1.0.0",
+		"orientation": "portrait",
+		"icon": "./assets/icon.png",
+		"userInterfaceStyle": "light",
+		"ios": {
+			"supportsTablet": true
+		},
+		"android": {
+			"adaptiveIcon": {
+				"backgroundColor": "#E6F4FE",
+				"foregroundImage": "./assets/android-icon-foreground.png",
+				"backgroundImage": "./assets/android-icon-background.png",
+				"monochromeImage": "./assets/android-icon-monochrome.png"
+			},
+			"predictiveBackGestureEnabled": false,
+			"package": "com.alekseydanchin.timecounter",
+			"softwareKeyboardLayoutMode": "resize"
+		},
+		"web": {
+			"favicon": "./assets/favicon.png"
+		},
+		"plugins": ["expo-router", "expo-dev-client", "@react-native-community/datetimepicker"],
+		"extra": {
+			"router": {
+				"asyncRoutes": {
+					"web": true
+				}
+			},
+			"eas": {
+				"projectId": "48de10f0-cd6d-46f2-b6a8-ef564355d00a"
+			}
+		},
+		"owner": "alekseydanchin"
+	}
 }

@@ -1,17 +1,17 @@
 {
-  "extends": "expo/tsconfig.base",
-  "compilerOptions": {
-    "strict": true,
-    "ignoreDeprecations": "6.0",
-    "baseUrl": ".",
-    "paths": {
-      "$app/*": ["src/app/*"],
-      "$components/*": ["src/components/*"],
-      "$lib/*": ["src/lib/*"],
-      "$db/*": ["src/db/*"],
-      "$store/*": ["src/store/*"]
-    },
-    "types": ["jest"]
-  },
-  "include": ["**/*.ts", "**/*.tsx"]
+	"extends": "expo/tsconfig.base",
+	"compilerOptions": {
+		"strict": true,
+		"ignoreDeprecations": "6.0",
+		"baseUrl": ".",
+		"paths": {
+			"$app/*": ["src/app/*"],
+			"$components/*": ["src/components/*"],
+			"$lib/*": ["src/lib/*"],
+			"$db/*": ["src/db/*"],
+			"$store/*": ["src/store/*"]
+		},
+		"types": ["jest"]
+	},
+	"include": ["**/*.ts", "**/*.tsx"]
 }

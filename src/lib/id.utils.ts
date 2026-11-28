@@ -5,5 +5,5 @@ import { createId } from '@paralleldrive/cuid2';
  * поэтому порядок списков задается по `createdAt`.
  */
 export function newId(): string {
-  return createId();
+	return createId();
 }
