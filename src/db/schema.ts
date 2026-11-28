@@ -1,9 +1,8 @@
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 /**
- * Схема v1. Все таймстемпы - UTC в миллисекундах (integer).
- * `accountingDate` - локальная дата учета в формате YYYY-MM-DD, фиксируется при создании.
- * `accountingMinutes` - целое число минут, обязательно.
+ * Тикет — задача/дело. `accountingMinutes` и `accountingDate` денормализованы из отрезков.
+ * Старт/финиш живут в `ticket_intervals`, не на тикете.
  */
 export const tickets = sqliteTable(
   'tickets',
@@ -13,8 +12,6 @@ export const tickets = sqliteTable(
     description: text('description'),
     accountingMinutes: integer('accounting_minutes').notNull(),
     accountingDate: text('accounting_date').notNull(),
-    start: integer('start'),
-    finish: integer('finish'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
     deletedAt: integer('deleted_at'),
@@ -49,9 +46,29 @@ export const ticketTags = sqliteTable(
 );
 
 /**
+ * Временной отрезок тикета. `finish = null` — открытый (идёт таймер).
+ * Режим «дата»: `start` и `finish` оба null.
+ */
+export const ticketIntervals = sqliteTable(
+  'ticket_intervals',
+  {
+    id: text('id').primaryKey(),
+    ticketId: text('ticket_id')
+      .notNull()
+      .references(() => tickets.id, { onDelete: 'cascade' }),
+    start: integer('start'),
+    finish: integer('finish'),
+    accountingMinutes: integer('accounting_minutes').notNull(),
+    accountingDate: text('accounting_date').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [index('ticket_intervals_ticket_id_idx').on(table.ticketId)],
+);
+
+/**
  * Состояние активного таймера. Одна строка с фиксированным id = 1.
- * Время считается от `startedAt`, а не от таймера в памяти.
- * `ticketId` — черновик тикета, созданный при старте (см. DECISIONS п. 45).
+ * Время считается от `startedAt`. Связь с открытым отрезком через `intervalId`.
  */
 export const activeTimer = sqliteTable('active_timer', {
   id: integer('id').primaryKey(),
@@ -59,4 +76,7 @@ export const activeTimer = sqliteTable('active_timer', {
   ticketId: text('ticket_id')
     .notNull()
     .references(() => tickets.id, { onDelete: 'cascade' }),
+  intervalId: text('interval_id')
+    .notNull()
+    .references(() => ticketIntervals.id, { onDelete: 'cascade' }),
 });

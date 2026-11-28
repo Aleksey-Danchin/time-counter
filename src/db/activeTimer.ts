@@ -1,16 +1,18 @@
 import { eq } from 'drizzle-orm';
 
 import { accountingDateFromStart, nowUtcMs } from '$lib/dates.utils';
-import type { TicketDraft } from '$lib/tickets.utils';
+import { physicalMinutes } from '$lib/tickets.utils';
 import { db } from './client';
-import { activeTimer, tickets } from './schema';
 import {
-  createDraftTicket,
-  getTicket,
-  softDeleteTicket,
-  updateTicket,
-  type TicketWithTags,
-} from './tickets';
+  closeInterval,
+  createOpenInterval,
+  deleteInterval,
+  getInterval,
+  listIntervalsForTicket,
+  recomputeTicketAggregates,
+} from './intervals';
+import { activeTimer, ticketIntervals, tickets } from './schema';
+import { createTimerTicketStub, getTicket, type TicketWithTags } from './tickets';
 
 export type ActiveTimerRow = typeof activeTimer.$inferSelect;
 
@@ -46,22 +48,28 @@ export function clearActiveTimer(): void {
 }
 
 /**
- * Старт таймера: черновик тикета + строка active_timer.
- * Если таймер уже идёт — ошибка.
+ * Старт из шапки: новый тикет + открытый отрезок + active_timer.
+ * Без навигации — вызывает UI.
  */
 export function startTimer(startedAt: number = nowUtcMs()): ActiveTimerWithTicket {
   if (getActiveTimer()) {
     throw new Error('Timer already running');
   }
 
-  const draft = createDraftTicket(startedAt);
+  const accountingDate = accountingDateFromStart(startedAt);
+  const ticket = createTimerTicketStub(accountingDate);
+  const interval = createOpenInterval(ticket.id, startedAt);
+
   db.insert(activeTimer)
     .values({
       id: TIMER_ROW_ID,
       startedAt,
-      ticketId: draft.id,
+      ticketId: ticket.id,
+      intervalId: interval.id,
     })
     .run();
+
+  recomputeTicketAggregates(ticket.id);
 
   const started = getActiveTimerWithTicket();
   if (!started) {
@@ -70,21 +78,86 @@ export function startTimer(startedAt: number = nowUtcMs()): ActiveTimerWithTicke
   return started;
 }
 
-/** Отмена таймера: мягкое удаление черновика и очистка active_timer. */
-export function cancelTimer(): void {
+/** Старт на существующем тикете: новый открытый отрезок. */
+export function startTimerOnTicket(
+  ticketId: string,
+  startedAt: number = nowUtcMs(),
+): ActiveTimerWithTicket {
+  if (getActiveTimer()) {
+    throw new Error('Timer already running');
+  }
+
+  const ticket = getTicket(ticketId);
+  if (!ticket) {
+    throw new Error(`Ticket not found: ${ticketId}`);
+  }
+
+  const interval = createOpenInterval(ticketId, startedAt);
+  db.insert(activeTimer)
+    .values({
+      id: TIMER_ROW_ID,
+      startedAt,
+      ticketId,
+      intervalId: interval.id,
+    })
+    .run();
+
+  recomputeTicketAggregates(ticketId);
+
+  const started = getActiveTimerWithTicket();
+  if (!started) {
+    throw new Error('Failed to read started timer');
+  }
+  return started;
+}
+
+/**
+ * Тихий стоп: закрыть отрезок, минуты = физические (если были 0), очистить таймер.
+ */
+export function stopTimer(finishAt: number = nowUtcMs()): TicketWithTags {
+  const timer = getActiveTimer();
+  if (!timer) {
+    throw new Error('No active timer');
+  }
+
+  const interval = getInterval(timer.intervalId);
+  if (!interval) {
+    clearActiveTimer();
+    throw new Error(`Active interval not found: ${timer.intervalId}`);
+  }
+
+  const start = interval.start ?? timer.startedAt;
+  const physical = physicalMinutes(start, finishAt) ?? 0;
+  const minutes =
+    interval.accountingMinutes > 0 ? interval.accountingMinutes : Math.max(physical, 0);
+
+  closeInterval(timer.intervalId, finishAt, minutes);
+  clearActiveTimer();
+  recomputeTicketAggregates(timer.ticketId);
+
+  const ticket = getTicket(timer.ticketId);
+  if (!ticket) {
+    throw new Error('Failed to read ticket after stop');
+  }
+  return ticket;
+}
+
+/**
+ * Отмена открытого отрезка без записи времени.
+ * Тикет не удаляется (даже если отрезков не осталось).
+ */
+export function cancelOpenInterval(): void {
   const timer = getActiveTimer();
   if (!timer) {
     return;
   }
-  softDeleteTicket(timer.ticketId);
+
+  deleteInterval(timer.intervalId);
   clearActiveTimer();
+  recomputeTicketAggregates(timer.ticketId);
 }
 
-/**
- * Обновляет старт таймера и черновика (включая accountingDate).
- * `startedAt` не должен быть в будущем относительно «сейчас» сильнее чем на минуту —
- * жёсткой проверки нет: UI не даёт выбрать финиш раньше; стоп всё равно проверит finish > start.
- */
+/** Обновить старт текущего открытого отрезка и active_timer.startedAt. */
 export function updateTimerStart(startedAt: number): ActiveTimerWithTicket {
   const timer = getActiveTimer();
   if (!timer) {
@@ -100,15 +173,25 @@ export function updateTimerStart(startedAt: number): ActiveTimerWithTicket {
       .where(eq(activeTimer.id, TIMER_ROW_ID))
       .run();
 
-    tx.update(tickets)
+    tx.update(ticketIntervals)
       .set({
         start: startedAt,
+        accountingDate,
+        updatedAt: now,
+      })
+      .where(eq(ticketIntervals.id, timer.intervalId))
+      .run();
+
+    tx.update(tickets)
+      .set({
         accountingDate,
         updatedAt: now,
       })
       .where(eq(tickets.id, timer.ticketId))
       .run();
   });
+
+  recomputeTicketAggregates(timer.ticketId);
 
   const updated = getActiveTimerWithTicket();
   if (!updated) {
@@ -117,16 +200,13 @@ export function updateTimerStart(startedAt: number): ActiveTimerWithTicket {
   return updated;
 }
 
-/**
- * Завершение таймера: полная валидация тикета, сохранение, очистка active_timer.
- */
-export function completeTimerTicket(ticketId: string, draft: TicketDraft): TicketWithTags {
+export function isTicketRunning(ticketId: string): boolean {
   const timer = getActiveTimer();
-  if (!timer || timer.ticketId !== ticketId) {
-    throw new Error('No active timer for this ticket');
-  }
+  return timer?.ticketId === ticketId;
+}
 
-  const updated = updateTicket(ticketId, draft);
-  clearActiveTimer();
-  return updated;
+export function ticketHasOpenInterval(ticketId: string): boolean {
+  return listIntervalsForTicket(ticketId).some(
+    (interval) => interval.start != null && interval.finish == null,
+  );
 }

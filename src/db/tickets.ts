@@ -1,18 +1,22 @@
-import { and, desc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 
-import { accountingDateFromStart, nowUtcMs } from '$lib/dates.utils';
+import { nowUtcMs, toAccountingDate } from '$lib/dates.utils';
 import { newId } from '$lib/id.utils';
 import {
-  resolveAccountingDate,
-  type TicketDraft,
-  validateTicketDraft,
-} from '$lib/tickets.utils';
+  accountingDateForInterval,
+  validateIntervalDraft,
+  type IntervalDraft,
+} from '$lib/intervals.utils';
 import { db } from './client';
+import {
+  addIntervalFromDraft,
+  insertInterval,
+  listIntervalsForTicket,
+  recomputeTicketAggregates,
+  updateClosedInterval,
+} from './intervals';
 import { ensureTagIds } from './tags';
 import { tags, ticketTags, tickets } from './schema';
-
-/** Черновик таймера: start задан, finish ещё нет — не показываем в списке и отчётах. */
-const notTimerDraft = or(isNull(tickets.start), isNotNull(tickets.finish));
 
 export type TicketRow = typeof tickets.$inferSelect;
 export type TagSummary = { id: string; name: string };
@@ -21,40 +25,27 @@ export type TicketWithTags = TicketRow & {
   tags: TagSummary[];
 };
 
-export type PersistableTicketDraft = TicketDraft & {
-  accountingMinutes: number;
+export type TicketMetaDraft = {
+  title?: string | null;
+  description?: string | null;
+  tagIds: string[];
 };
 
-function assertValidDraft(draft: TicketDraft): asserts draft is PersistableTicketDraft {
-  const errors = validateTicketDraft(draft);
+/** Черновик ручного создания: метаданные + первый отрезок. */
+export type TicketCreateDraft = TicketMetaDraft & IntervalDraft;
+
+function assertValidInterval(draft: IntervalDraft): void {
+  const errors = validateIntervalDraft(draft);
   if (errors.length > 0) {
-    throw new Error(`Invalid ticket draft: ${errors.join(', ')}`);
+    throw new Error(`Invalid interval draft: ${errors.join(', ')}`);
   }
 }
 
-function toPersistedFields(draft: PersistableTicketDraft) {
-  const accountingDate = resolveAccountingDate(draft);
-  const title = draft.title?.trim() ? draft.title.trim() : null;
-  const description = draft.description?.trim() ? draft.description.trim() : null;
-
-  if (draft.mode === 'interval') {
-    return {
-      title,
-      description,
-      accountingMinutes: draft.accountingMinutes,
-      accountingDate,
-      start: draft.start ?? null,
-      finish: draft.finish ?? null,
-    };
-  }
-
+function normalizeMeta(draft: TicketMetaDraft) {
   return {
-    title,
-    description,
-    accountingMinutes: draft.accountingMinutes,
-    accountingDate,
-    start: null,
-    finish: null,
+    title: draft.title?.trim() ? draft.title.trim() : null,
+    description: draft.description?.trim() ? draft.description.trim() : null,
+    tagIds: ensureTagIds(draft.tagIds),
   };
 }
 
@@ -89,7 +80,7 @@ export function listTicketsWithTags(): TicketWithTags[] {
   const rows = db
     .select()
     .from(tickets)
-    .where(and(isNull(tickets.deletedAt), notTimerDraft))
+    .where(isNull(tickets.deletedAt))
     .orderBy(desc(tickets.accountingDate), desc(tickets.createdAt))
     .all();
 
@@ -98,100 +89,6 @@ export function listTicketsWithTags(): TicketWithTags[] {
     ...row,
     tags: tagsByTicket.get(row.id) ?? [],
   }));
-}
-
-export type DraftTicketUpdate = {
-  title?: string | null;
-  description?: string | null;
-  tagIds?: string[];
-};
-
-/**
- * Черновик при старте таймера: минуты = 0, finish = null, тег `no tag` по умолчанию.
- * Полная валидация учтённого времени не применяется.
- */
-export function createDraftTicket(start: number): TicketWithTags {
-  const tagIds = ensureTagIds([]);
-  const now = nowUtcMs();
-  const id = newId();
-  const accountingDate = accountingDateFromStart(start);
-
-  db.transaction((tx) => {
-    tx.insert(tickets)
-      .values({
-        id,
-        title: null,
-        description: null,
-        accountingMinutes: 0,
-        accountingDate,
-        start,
-        finish: null,
-        createdAt: now,
-        updatedAt: now,
-        deletedAt: null,
-      })
-      .run();
-
-    tx.insert(ticketTags)
-      .values(tagIds.map((tagId) => ({ ticketId: id, tagId })))
-      .run();
-  });
-
-  const created = getTicket(id);
-  if (!created) {
-    throw new Error('Failed to read created draft ticket');
-  }
-  return created;
-}
-
-/** Обновление полей черновика таймера (без финиша и учтённых минут). */
-export function updateDraftTicket(id: string, update: DraftTicketUpdate): TicketWithTags {
-  const existing = getTicket(id);
-  if (!existing) {
-    throw new Error(`Ticket not found: ${id}`);
-  }
-  if (existing.start == null || existing.finish != null) {
-    throw new Error(`Ticket is not a timer draft: ${id}`);
-  }
-
-  const title =
-    update.title !== undefined
-      ? update.title?.trim()
-        ? update.title.trim()
-        : null
-      : existing.title;
-  const description =
-    update.description !== undefined
-      ? update.description?.trim()
-        ? update.description.trim()
-        : null
-      : existing.description;
-  const tagIds = update.tagIds !== undefined ? ensureTagIds(update.tagIds) : null;
-  const now = nowUtcMs();
-
-  db.transaction((tx) => {
-    tx.update(tickets)
-      .set({
-        title,
-        description,
-        updatedAt: now,
-      })
-      .where(eq(tickets.id, id))
-      .run();
-
-    if (tagIds != null) {
-      tx.delete(ticketTags).where(eq(ticketTags.ticketId, id)).run();
-      tx.insert(ticketTags)
-        .values(tagIds.map((tagId) => ({ ticketId: id, tagId })))
-        .run();
-    }
-  });
-
-  const updated = getTicket(id);
-  if (!updated) {
-    throw new Error('Failed to read updated draft ticket');
-  }
-  return updated;
 }
 
 export function getTicket(id: string): TicketWithTags | null {
@@ -212,11 +109,9 @@ export function getTicket(id: string): TicketWithTags | null {
   };
 }
 
-export function createTicket(draft: TicketDraft): TicketWithTags {
-  const tagIds = ensureTagIds(draft.tagIds);
-  const normalizedDraft = { ...draft, tagIds };
-  assertValidDraft(normalizedDraft);
-  const fields = toPersistedFields(normalizedDraft);
+/** Тикет-заглушка при старте таймера из шапки (без отрезка — отрезок создаёт activeTimer). */
+export function createTimerTicketStub(accountingDate: string): TicketWithTags {
+  const tagIds = ensureTagIds([]);
   const now = nowUtcMs();
   const id = newId();
 
@@ -224,7 +119,10 @@ export function createTicket(draft: TicketDraft): TicketWithTags {
     tx.insert(tickets)
       .values({
         id,
-        ...fields,
+        title: null,
+        description: null,
+        accountingMinutes: 0,
+        accountingDate,
         createdAt: now,
         updatedAt: now,
         deletedAt: null,
@@ -238,38 +136,114 @@ export function createTicket(draft: TicketDraft): TicketWithTags {
 
   const created = getTicket(id);
   if (!created) {
-    throw new Error('Failed to read created ticket');
+    throw new Error('Failed to read created timer ticket');
   }
   return created;
 }
 
-export function updateTicket(id: string, draft: TicketDraft): TicketWithTags {
-  const tagIds = ensureTagIds(draft.tagIds);
-  const normalizedDraft = { ...draft, tagIds };
-  assertValidDraft(normalizedDraft);
+export function updateTicketMeta(id: string, draft: TicketMetaDraft): TicketWithTags {
   const existing = getTicket(id);
   if (!existing) {
     throw new Error(`Ticket not found: ${id}`);
   }
 
-  const fields = toPersistedFields(normalizedDraft);
+  const meta = normalizeMeta(draft);
   const now = nowUtcMs();
 
   db.transaction((tx) => {
     tx.update(tickets)
       .set({
-        ...fields,
+        title: meta.title,
+        description: meta.description,
         updatedAt: now,
       })
       .where(eq(tickets.id, id))
       .run();
 
     tx.delete(ticketTags).where(eq(ticketTags.ticketId, id)).run();
-
     tx.insert(ticketTags)
-      .values(tagIds.map((tagId) => ({ ticketId: id, tagId })))
+      .values(meta.tagIds.map((tagId) => ({ ticketId: id, tagId })))
       .run();
   });
+
+  const updated = getTicket(id);
+  if (!updated) {
+    throw new Error('Failed to read updated ticket');
+  }
+  return updated;
+}
+
+export function createTicket(draft: TicketCreateDraft): TicketWithTags {
+  assertValidInterval(draft);
+  const meta = normalizeMeta(draft);
+  const now = nowUtcMs();
+  const id = newId();
+
+  const accountingMinutes = draft.accountingMinutes!;
+  const start = draft.mode === 'interval' ? (draft.start ?? null) : null;
+  const finish = draft.mode === 'interval' ? (draft.finish ?? null) : null;
+  const accountingDate =
+    draft.mode === 'interval'
+      ? accountingDateForInterval(start, toAccountingDate(new Date()))
+      : draft.accountingDate!.trim();
+
+  db.transaction((tx) => {
+    tx.insert(tickets)
+      .values({
+        id,
+        title: meta.title,
+        description: meta.description,
+        accountingMinutes,
+        accountingDate,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      })
+      .run();
+
+    tx.insert(ticketTags)
+      .values(meta.tagIds.map((tagId) => ({ ticketId: id, tagId })))
+      .run();
+  });
+
+  insertInterval({
+    ticketId: id,
+    start,
+    finish,
+    accountingMinutes,
+    accountingDate,
+  });
+  recomputeTicketAggregates(id);
+
+  const created = getTicket(id);
+  if (!created) {
+    throw new Error('Failed to read created ticket');
+  }
+  return created;
+}
+
+/**
+ * Обновление метаданных + замена единственного «ручного» набора:
+ * если передан intervalDraft и у тикета ровно один закрытый отрезок (или date-only),
+ * он обновляется; иначе только meta (отрезки правятся отдельно).
+ */
+export function updateTicket(
+  id: string,
+  meta: TicketMetaDraft,
+  intervalDraft?: IntervalDraft & { intervalId?: string },
+): TicketWithTags {
+  updateTicketMeta(id, meta);
+
+  if (intervalDraft) {
+    assertValidInterval(intervalDraft);
+    const intervals = listIntervalsForTicket(id);
+    const targetId = intervalDraft.intervalId ?? intervals[0]?.id;
+    if (!targetId) {
+      addIntervalFromDraft(id, intervalDraft);
+    } else {
+      updateClosedInterval(targetId, intervalDraft);
+    }
+  }
 
   const updated = getTicket(id);
   if (!updated) {
@@ -289,11 +263,11 @@ export function softDeleteTicket(id: string): void {
     .run();
 }
 
-/** Запрос для useLiveQuery: неудаленные тикеты без черновика таймера. */
+/** Запрос для useLiveQuery: все неудаленные тикеты (включая бегущие). */
 export function ticketsLiveSelect() {
   return db
     .select()
     .from(tickets)
-    .where(and(isNull(tickets.deletedAt), notTimerDraft))
+    .where(isNull(tickets.deletedAt))
     .orderBy(desc(tickets.accountingDate), desc(tickets.createdAt));
 }

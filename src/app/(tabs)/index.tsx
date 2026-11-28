@@ -5,12 +5,14 @@ import { Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 
 import { DayHeader } from '$components/ticket/DayHeader';
 import { TicketListItem } from '$components/ticket/TicketListItem';
-import { TimerRestoreBanner } from '$components/TimerRestoreBanner';
+import { activeTimerLiveSelect } from '$db/activeTimer';
 import { loadTagsForTicketIds, ticketsLiveSelect } from '$db/tickets';
 import { groupTicketsByDay } from '$lib/tickets.utils';
 
 export default function TicketsScreen() {
   const { data: ticketRows } = useLiveQuery(ticketsLiveSelect());
+  const { data: timerRows } = useLiveQuery(activeTimerLiveSelect());
+  const activeTimer = timerRows?.[0] ?? null;
 
   const ticketsWithTags = useMemo(() => {
     const rows = ticketRows ?? [];
@@ -25,11 +27,10 @@ export default function TicketsScreen() {
 
   return (
     <View style={styles.screen}>
-      <TimerRestoreBanner />
       {sections.length === 0 ? (
         <View style={styles.empty}>
           <Text style={styles.emptyTitle}>Тикетов пока нет</Text>
-          <Text style={styles.emptySubtitle}>Нажмите «+ Новый тикет», чтобы добавить первый</Text>
+          <Text style={styles.emptySubtitle}>Нажмите «+ Новый тикет» или play в шапке</Text>
         </View>
       ) : (
         <SectionList
@@ -39,14 +40,19 @@ export default function TicketsScreen() {
           renderSectionHeader={({ section }) => (
             <DayHeader date={section.date} totalMinutes={section.totalMinutes} />
           )}
-          renderItem={({ item }) => (
-            <TicketListItem
-              title={item.title}
-              tags={item.tags}
-              accountingMinutes={item.accountingMinutes}
-              onPress={() => router.push(`/ticket/${item.id}`)}
-            />
-          )}
+          renderItem={({ item }) => {
+            const isRunning = activeTimer?.ticketId === item.id;
+            return (
+              <TicketListItem
+                title={item.title}
+                tags={item.tags}
+                accountingMinutes={item.accountingMinutes}
+                isRunning={isRunning}
+                runningStartedAt={isRunning ? activeTimer.startedAt : null}
+                onPress={() => router.push(`/ticket/${item.id}`)}
+              />
+            );
+          }}
           contentContainerStyle={styles.listContent}
         />
       )}
@@ -89,6 +95,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
     fontSize: 14,
     color: '#6b7280',
+    textAlign: 'center',
   },
   actionsBar: {
     paddingHorizontal: 16,

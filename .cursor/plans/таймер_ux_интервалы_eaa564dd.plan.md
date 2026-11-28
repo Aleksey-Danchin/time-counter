@@ -3,23 +3,23 @@ name: Таймер UX интервалы
 overview: Переработать таймер под быстрый старт/стоп без захода в форму, иконки в шапке, бегущий тикет в списке с синим фоном, старт на существующем тикете и несколько временных отрезков на один тикет.
 todos:
   - id: decisions-intervals
-    content: "Обновить DECISIONS: тихий стоп, список вместо баннера, мультиинтервалы, денорм. поля тикета"
-    status: pending
+    content: 'Обновить DECISIONS: тихий стоп, список вместо баннера, мультиинтервалы, денорм. поля тикета'
+    status: completed
   - id: schema-intervals
     content: Таблица ticket_intervals, intervalId в active_timer, миграция данных, убрать tickets.start/finish
-    status: pending
+    status: completed
   - id: repo-timer-intervals
     content: intervals.ts + startTimer/startTimerOnTicket/stopTimer + aggregates; тесты сумм
-    status: pending
+    status: completed
   - id: ui-header-list
     content: Иконки play/pause, тихий стоп, подсветка в списке, удалить баннер и stop-screen
-    status: pending
+    status: completed
   - id: ui-form-intervals
-    content: "Форма: Старт/Стоп на тикете, список отрезков, запись в intervals вместо start/finish на тикете"
-    status: pending
+    content: 'Форма: Старт/Стоп на тикете, список отрезков, запись в intervals вместо start/finish на тикете'
+    status: completed
   - id: checks-docs
     content: tsc/lint/test; BACKLOG/ROADMAP; сценарии приёмки
-    status: pending
+    status: completed
 isProject: false
 ---
 

@@ -15,6 +15,13 @@
       "when": 1795863527363,
       "tag": "0001_active_timer_ticket_id",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795864702866,
+      "tag": "0002_ticket_intervals",
+      "breakpoints": true
     }
   ]
 }
