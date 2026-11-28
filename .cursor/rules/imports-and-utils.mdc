@@ -1,0 +1,44 @@
+---
+description: Суффикс *.utils для чистых модулей и path aliases $app/$components/$lib/$db/$store
+alwaysApply: true
+---
+
+# Imports & Utils Naming
+
+## Чистые / вспомогательные модули — суффикс `.utils`
+
+Файлы с чистыми или вспомогательными функциями (без React-компонентов, без I/O UI) именуются с суффиксом `.utils`:
+
+- ✅ `src/lib/dates.utils.ts`, `minutes.utils.ts`, `tags.utils.ts`, `tickets.utils.ts`, `id.utils.ts`
+- ✅ тесты рядом: `dates.utils.test.ts`
+- ❌ не называть `dates.ts`, `minutes.ts` для утилит
+
+Репозитории БД (`src/db/tickets.ts`), схема, клиент, компоненты и экраны — **без** суффикса `.utils`.
+
+## Path aliases
+
+Импорты между папками внутри `src/` — только через aliases. Относительные `../` и `../../` не использовать.
+
+Допустимы относительные импорты **в той же папке** (`./client`, `./dates.utils`) и к файлам **вне** `src/` (например `drizzle/migrations`).
+
+| Alias | Путь |
+|-------|------|
+| `$app/*` | `src/app/*` |
+| `$components/*` | `src/components/*` |
+| `$lib/*` | `src/lib/*` |
+| `$db/*` | `src/db/*` |
+| `$store/*` | `src/store/*` |
+
+Примеры:
+
+```ts
+import { HeaderTimerSlot } from '$components/HeaderTimerSlot';
+import { TicketForm } from '$components/ticket/TicketForm';
+import { parseMinutes } from '$lib/minutes.utils';
+import { db } from '$db/client';
+import { useUiStore } from '$store/ui';
+```
+
+Конфиг: `tsconfig.json` → `compilerOptions.paths` (Expo Metro читает автоматически). Jest: `moduleNameMapper` в `jest.config.js`. После смены aliases перезапустить Expo CLI.
+
+> Замечание: `$app` указывает на `src/app` (роуты). Компоненты — через `$components/...`, не `$app/components/...`.

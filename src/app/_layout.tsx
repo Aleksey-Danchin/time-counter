@@ -1,10 +1,13 @@
-import { Tabs } from 'expo-router';
+import { Stack } from 'expo-router';
 import { useMigrations } from 'drizzle-orm/expo-sqlite/migrator';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
-import { db } from '../db/client';
-import { HeaderTimerSlot } from '../components/HeaderTimerSlot';
+import { db } from '$db/client';
 import migrations from '../../drizzle/migrations';
+
+export const unstable_settings = {
+  anchor: '(tabs)',
+};
 
 export default function RootLayout() {
   // Миграции применяются при каждом старте приложения; на чистой базе создают схему v1.
@@ -28,12 +31,23 @@ export default function RootLayout() {
   }
 
   return (
-    <Tabs screenOptions={{ headerRight: () => <HeaderTimerSlot /> }}>
-      <Tabs.Screen name="index" options={{ title: 'Тикеты' }} />
-      <Tabs.Screen name="tags" options={{ title: 'Теги' }} />
-      <Tabs.Screen name="reports" options={{ title: 'Отчеты' }} />
-      <Tabs.Screen name="settings" options={{ title: 'Настройки' }} />
-    </Tabs>
+    <Stack>
+      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen
+        name="ticket/new"
+        options={{
+          presentation: 'modal',
+          title: 'Новый тикет',
+        }}
+      />
+      <Stack.Screen
+        name="ticket/[id]"
+        options={{
+          presentation: 'modal',
+          title: 'Тикет',
+        }}
+      />
+    </Stack>
   );
 }
 
