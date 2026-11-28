@@ -38,7 +38,6 @@ import {
   addIntervalFromDraft,
   deleteInterval,
   listIntervalsForTicket,
-  patchIntervalMinutes,
   recomputeTicketAggregates,
   updateClosedInterval,
   type IntervalRow,
@@ -245,9 +244,6 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
       } else {
         setDraftIntervals((current) => [...current, draft]);
       }
-      if (draft.accountingMinutes != null && effectiveText.trim().length === 0) {
-        setEffectiveText(formatMinutes(draft.accountingMinutes));
-      }
       setEditorOpen(false);
       return;
     }
@@ -256,10 +252,11 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
       if (draft.id) {
         const row = intervals.find((item) => item.id === draft.id);
         if (row && row.start != null && row.finish == null) {
-          patchIntervalMinutes(draft.id, draft.accountingMinutes!);
-        } else {
-          updateClosedInterval(draft.id, draft);
+          // Открытый отрезок: границы только через таймер; эффективное — у тикета.
+          setEditorOpen(false);
+          return;
         }
+        updateClosedInterval(draft.id, draft);
       } else {
         addIntervalFromDraft(ticketId, draft);
       }
@@ -306,9 +303,9 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
 
   function handleSave() {
     setMenuOpen(false);
-    const effective = parsedEffective;
-    if (effective == null || effective <= 0) {
-      Alert.alert('Эффективное время', 'Укажите эффективное время больше нуля');
+    const effective = parsedEffective ?? (effectiveText.trim().length === 0 ? 0 : null);
+    if (effective == null || effective < 0) {
+      Alert.alert('Эффективное время', 'Укажите эффективное время (целое число минут ≥ 0)');
       return;
     }
 

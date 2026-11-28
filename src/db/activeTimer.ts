@@ -136,11 +136,9 @@ export function stopTimer(ticketId?: string, finishAt: number = nowUtcMs()): Tic
   }
 
   const start = interval.start ?? timer.startedAt;
-  const physical = physicalMinutes(start, finishAt) ?? 0;
-  const minutes =
-    interval.accountingMinutes > 0 ? interval.accountingMinutes : Math.max(physical, 0);
+  const duration = physicalMinutes(start, finishAt) ?? 0;
 
-  closeInterval(timer.intervalId, finishAt, minutes);
+  closeInterval(timer.intervalId, finishAt, duration);
   clearActiveTimerForTicket(timer.ticketId);
   recomputeTicketAggregates(timer.ticketId);
 

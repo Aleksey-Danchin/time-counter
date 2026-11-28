@@ -21,12 +21,15 @@ function ElapsedLabel({ startedAt }: { startedAt: number }) {
 }
 
 /**
- * Шапка: play всегда; pause + elapsed только если активен ровно один таймер.
+ * Шапка списка тикетов:
+ * - play только если нет активных таймеров;
+ * - pause + elapsed только если активен ровно один.
  */
 export function HeaderTimerSlot() {
   const isVisible = useUiStore((state) => state.isTimerHeaderVisible);
   const { data: timerRows } = useLiveQuery(activeTimerLiveSelect());
   const timers = timerRows ?? [];
+  const noneRunning = timers.length === 0;
   const single = timers.length === 1 ? timers[0]! : null;
 
   if (!isVisible) {
@@ -54,10 +57,26 @@ export function HeaderTimerSlot() {
     }
   }
 
-  return (
-    <View style={styles.container}>
-      {single ? <ElapsedLabel key={single.startedAt} startedAt={single.startedAt} /> : null}
-      {single ? (
+  if (noneRunning) {
+    return (
+      <View style={styles.container}>
+        <Pressable
+          onPress={handleStart}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="Запустить таймер"
+          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+        >
+          <Ionicons name="play" size={22} color="#2563eb" />
+        </Pressable>
+      </View>
+    );
+  }
+
+  if (single) {
+    return (
+      <View style={styles.container}>
+        <ElapsedLabel key={single.startedAt} startedAt={single.startedAt} />
         <Pressable
           onPress={handleStop}
           hitSlop={10}
@@ -67,18 +86,12 @@ export function HeaderTimerSlot() {
         >
           <Ionicons name="pause" size={22} color="#2563eb" />
         </Pressable>
-      ) : null}
-      <Pressable
-        onPress={handleStart}
-        hitSlop={10}
-        accessibilityRole="button"
-        accessibilityLabel="Запустить таймер"
-        style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
-      >
-        <Ionicons name="play" size={22} color="#2563eb" />
-      </Pressable>
-    </View>
-  );
+      </View>
+    );
+  }
+
+  // 2+ таймеров — управление только в строках списка / формах
+  return null;
 }
 
 const styles = StyleSheet.create({

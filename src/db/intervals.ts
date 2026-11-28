@@ -4,8 +4,8 @@ import { nowUtcMs, toAccountingDate } from '$lib/dates.utils';
 import { newId } from '$lib/id.utils';
 import {
   accountingDateForInterval,
+  resolveIntervalDuration,
   resolveTicketAccountingDate,
-  sumIntervalMinutes,
   validateIntervalDraft,
   type IntervalDraft,
 } from '$lib/intervals.utils';
@@ -27,16 +27,18 @@ export function getInterval(id: string): IntervalRow | null {
   return db.select().from(ticketIntervals).where(eq(ticketIntervals.id, id)).get() ?? null;
 }
 
+/**
+ * Обновляет только `accountingDate` тикета по отрезкам.
+ * Эффективное время (`accountingMinutes`) — свойство тикета, здесь не трогаем.
+ */
 export function recomputeTicketAggregates(ticketId: string): void {
   const intervals = listIntervalsForTicket(ticketId);
-  const accountingMinutes = sumIntervalMinutes(intervals);
   const accountingDate =
     resolveTicketAccountingDate(intervals) ?? toAccountingDate(new Date());
   const now = nowUtcMs();
 
   db.update(tickets)
     .set({
-      accountingMinutes,
       accountingDate,
       updatedAt: now,
     })
@@ -116,32 +118,13 @@ export function deleteInterval(intervalId: string): void {
   db.delete(ticketIntervals).where(eq(ticketIntervals.id, intervalId)).run();
 }
 
-/** Обновить только эффективные минуты (в т.ч. у открытого отрезка). */
-export function patchIntervalMinutes(intervalId: string, accountingMinutes: number): void {
-  if (!Number.isInteger(accountingMinutes) || accountingMinutes < 0) {
-    throw new Error('Minutes must be a non-negative integer');
-  }
-  const existing = getInterval(intervalId);
-  if (!existing) {
-    throw new Error(`Interval not found: ${intervalId}`);
-  }
-  db.update(ticketIntervals)
-    .set({
-      accountingMinutes,
-      updatedAt: nowUtcMs(),
-    })
-    .where(eq(ticketIntervals.id, intervalId))
-    .run();
-  recomputeTicketAggregates(existing.ticketId);
-}
-
 export function addIntervalFromDraft(ticketId: string, draft: IntervalDraft): IntervalRow {
   const errors = validateIntervalDraft(draft);
   if (errors.length > 0) {
     throw new Error(`Invalid interval draft: ${errors.join(', ')}`);
   }
 
-  const accountingMinutes = draft.accountingMinutes!;
+  const duration = resolveIntervalDuration(draft);
   if (draft.mode === 'interval') {
     const start = draft.start!;
     const finish = draft.finish!;
@@ -149,7 +132,7 @@ export function addIntervalFromDraft(ticketId: string, draft: IntervalDraft): In
       ticketId,
       start,
       finish,
-      accountingMinutes,
+      accountingMinutes: duration,
       accountingDate: accountingDateForInterval(start, toAccountingDate(new Date(start))),
     });
     recomputeTicketAggregates(ticketId);
@@ -161,7 +144,7 @@ export function addIntervalFromDraft(ticketId: string, draft: IntervalDraft): In
     ticketId,
     start: null,
     finish: null,
-    accountingMinutes,
+    accountingMinutes: duration,
     accountingDate,
   });
   recomputeTicketAggregates(ticketId);
@@ -186,7 +169,7 @@ export function updateClosedInterval(
   }
 
   const now = nowUtcMs();
-  const accountingMinutes = draft.accountingMinutes!;
+  const duration = resolveIntervalDuration(draft);
 
   if (draft.mode === 'interval') {
     const start = draft.start!;
@@ -195,7 +178,7 @@ export function updateClosedInterval(
       .set({
         start,
         finish,
-        accountingMinutes,
+        accountingMinutes: duration,
         accountingDate: accountingDateForInterval(start, existing.accountingDate),
         updatedAt: now,
       })
@@ -206,7 +189,7 @@ export function updateClosedInterval(
       .set({
         start: null,
         finish: null,
-        accountingMinutes,
+        accountingMinutes: duration,
         accountingDate: draft.accountingDate!.trim(),
         updatedAt: now,
       })

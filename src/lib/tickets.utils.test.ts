@@ -53,15 +53,16 @@ describe('validateTicketDraft', () => {
     expect(validateTicketDraft(draft())).toEqual([]);
   });
 
-  it('requires positive accounting minutes', () => {
+  it('rejects negative accounting minutes and allows zero', () => {
     expect(
       validateTicketDraft(
         draft({
-          accountingMinutes: 0,
+          accountingMinutes: -1,
           tagIds: [],
         }),
       ),
     ).toEqual(['accounting_minutes_required']);
+    expect(validateTicketDraft(draft({ accountingMinutes: 0, tagIds: [] }))).toEqual([]);
   });
 
   it('allows empty tags (no tag is applied on save)', () => {

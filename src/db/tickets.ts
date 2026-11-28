@@ -4,6 +4,7 @@ import { nowUtcMs, toAccountingDate } from '$lib/dates.utils';
 import { newId } from '$lib/id.utils';
 import {
   accountingDateForInterval,
+  resolveIntervalDuration,
   validateIntervalDraft,
   type IntervalDraft,
 } from '$lib/intervals.utils';
@@ -196,8 +197,8 @@ export function createTicketWithIntervals(
   for (const draft of intervalDrafts) {
     assertValidInterval(draft);
   }
-  if (!Number.isInteger(effectiveMinutes) || effectiveMinutes <= 0) {
-    throw new Error('Effective minutes must be a positive integer');
+  if (!Number.isInteger(effectiveMinutes) || effectiveMinutes < 0) {
+    throw new Error('Effective minutes must be a non-negative integer');
   }
 
   const normalized = normalizeMeta(meta);
@@ -253,13 +254,17 @@ export function createTicket(draft: TicketCreateDraft): TicketWithTags {
   const now = nowUtcMs();
   const id = newId();
 
-  const accountingMinutes = draft.accountingMinutes!;
+  const duration = resolveIntervalDuration(draft);
   const start = draft.mode === 'interval' ? (draft.start ?? null) : null;
   const finish = draft.mode === 'interval' ? (draft.finish ?? null) : null;
   const accountingDate =
     draft.mode === 'interval'
       ? accountingDateForInterval(start, toAccountingDate(new Date()))
       : draft.accountingDate!.trim();
+  const ticketEffective =
+    draft.accountingMinutes != null && draft.accountingMinutes >= 0
+      ? draft.accountingMinutes
+      : duration;
 
   db.transaction((tx) => {
     tx.insert(tickets)
@@ -267,7 +272,7 @@ export function createTicket(draft: TicketCreateDraft): TicketWithTags {
         id,
         title: meta.title,
         description: meta.description,
-        accountingMinutes,
+        accountingMinutes: ticketEffective,
         accountingDate,
         createdAt: now,
         updatedAt: now,
@@ -284,7 +289,7 @@ export function createTicket(draft: TicketCreateDraft): TicketWithTags {
     ticketId: id,
     start,
     finish,
-    accountingMinutes,
+    accountingMinutes: duration,
     accountingDate,
   });
   recomputeTicketAggregates(id);

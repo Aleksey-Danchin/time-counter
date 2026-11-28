@@ -65,34 +65,42 @@ describe('resolveTicketAccountingDate', () => {
 });
 
 describe('validateIntervalDraft', () => {
-  it('requires positive minutes', () => {
+  it('requires duration for date mode (allows 0)', () => {
+    expect(
+      validateIntervalDraft({
+        mode: 'date',
+        accountingMinutes: null,
+        accountingDate: '2026-01-01',
+      }),
+    ).toEqual(['duration_required']);
     expect(
       validateIntervalDraft({
         mode: 'date',
         accountingMinutes: 0,
         accountingDate: '2026-01-01',
       }),
-    ).toEqual(['accounting_minutes_required']);
-  });
-
-  it('accepts date mode', () => {
-    expect(
-      validateIntervalDraft({
-        mode: 'date',
-        accountingMinutes: 30,
-        accountingDate: '2026-01-01',
-      }),
     ).toEqual([]);
   });
 
-  it('accepts interval mode', () => {
+  it('does not require duration for interval mode', () => {
     expect(
       validateIntervalDraft({
         mode: 'interval',
-        accountingMinutes: 30,
+        accountingMinutes: null,
         start: 1000,
         finish: 2000,
       }),
     ).toEqual([]);
+  });
+
+  it('validates interval bounds', () => {
+    expect(
+      validateIntervalDraft({
+        mode: 'interval',
+        accountingMinutes: null,
+        start: 2000,
+        finish: 1000,
+      }),
+    ).toEqual(['finish_after_start']);
   });
 });

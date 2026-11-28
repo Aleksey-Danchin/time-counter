@@ -59,7 +59,7 @@ export function isAccountedAbovePhysical(accounted: number, physical: number | n
 export function validateTicketDraft(draft: TicketDraft): TicketValidationError[] {
   const errors: TicketValidationError[] = [];
 
-  if (draft.accountingMinutes == null || draft.accountingMinutes <= 0) {
+  if (draft.accountingMinutes == null || draft.accountingMinutes < 0) {
     errors.push('accounting_minutes_required');
   }
 

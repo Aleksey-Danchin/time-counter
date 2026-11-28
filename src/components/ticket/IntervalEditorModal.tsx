@@ -18,10 +18,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import {
-  fillMinutesIfEmpty,
-  INTERVAL_EDITOR_ERROR_LABELS,
-} from './IntervalEditorModal.utils';
+import { INTERVAL_EDITOR_ERROR_LABELS } from './IntervalEditorModal.utils';
 import {
   defaultFinishMs,
   defaultHourAlignedStartMs,
@@ -34,18 +31,14 @@ import {
 } from '$lib/dates.utils';
 import { validateIntervalDraft, type IntervalDraft } from '$lib/intervals.utils';
 import { formatMinutes, parseMinutes } from '$lib/minutes.utils';
-import {
-  isAccountedAbovePhysical,
-  physicalMinutes,
-  type TicketMode,
-} from '$lib/tickets.utils';
+import type { TicketMode } from '$lib/tickets.utils';
 
 export type IntervalEditorValue = IntervalDraft & { id?: string };
 
 type IntervalEditorModalProps = {
   visible: boolean;
   initial?: IntervalEditorValue | null;
-  /** Открытый (бегущий) отрезок — только просмотр границ + эффективное время. */
+  /** Открытый (бегущий) отрезок — только просмотр границ. */
   readOnlyBounds?: boolean;
   onClose: () => void;
   onSave: (draft: IntervalEditorValue) => void;
@@ -79,10 +72,6 @@ export function IntervalEditorModal({
   const [iosPickerTarget, setIosPickerTarget] = useState<PickerTarget | null>(null);
 
   const parsedMinutes = useMemo(() => parseMinutes(minutesText), [minutesText]);
-  const physical = physicalMinutes(start, finish);
-  const showPhysicalWarning =
-    parsedMinutes != null && isAccountedAbovePhysical(parsedMinutes, physical);
-  const showPhysicalFillButton = physical != null && parsedMinutes !== physical;
 
   const accountingWeekdayDate = parseAccountingDateLocal(accountingDate);
   const startDate = start != null ? new Date(start) : new Date(defaultHourAlignedStartMs());
@@ -103,7 +92,6 @@ export function IntervalEditorModal({
     const nextFinish = finish && finish > nextStart ? finish : defaultFinishMs(nextStart);
     setStart(nextStart);
     setFinish(nextFinish);
-    fillMinutesIfEmpty(minutesText, nextStart, nextFinish, setMinutesText);
   }
 
   function onCarouselLayout(event: LayoutChangeEvent) {
@@ -137,7 +125,6 @@ export function IntervalEditorModal({
       const nextFinish = finish != null && finish > nextStart ? finish : defaultFinishMs(nextStart);
       setStart(nextStart);
       setFinish(nextFinish);
-      fillMinutesIfEmpty(minutesText, nextStart, nextFinish, setMinutesText);
       return;
     }
     const baseFinish = new Date(finish ?? defaultFinishMs(start ?? defaultHourAlignedStartMs()));
@@ -147,9 +134,6 @@ export function IntervalEditorModal({
         : mergeDateAndTime(baseFinish, selected);
     const nextFinish = nextFinishDate.getTime();
     setFinish(nextFinish);
-    if (start != null) {
-      fillMinutesIfEmpty(minutesText, start, nextFinish, setMinutesText);
-    }
   }
 
   function pickerDateForTarget(target: PickerTarget): Date {
@@ -200,7 +184,7 @@ export function IntervalEditorModal({
       mode,
       start: mode === 'interval' ? start : null,
       finish: mode === 'interval' ? finish : null,
-      accountingMinutes: parsedMinutes,
+      accountingMinutes: mode === 'date' ? parsedMinutes : null,
       accountingDate: mode === 'date' ? accountingDate : null,
     };
     const validationErrors = validateIntervalDraft(draft);
@@ -306,33 +290,18 @@ export function IntervalEditorModal({
             )}
           </View>
 
-          <Text style={styles.label}>Эффективное время</Text>
-          <View style={styles.inputJoin}>
-            <TextInput
-              style={[
-                styles.input,
-                styles.inputJoinField,
-                !showPhysicalFillButton ? styles.inputJoinFieldSolo : null,
-              ]}
-              value={minutesText}
-              onChangeText={setMinutesText}
-              placeholder="90, 1:30, 95 минут"
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            {showPhysicalFillButton && physical != null ? (
-              <Pressable
-                style={styles.inputJoinButton}
-                onPress={() => setMinutesText(formatMinutes(physical))}
-              >
-                <Text style={styles.inputJoinButtonText}>{formatMinutes(physical)}</Text>
-              </Pressable>
-            ) : null}
-          </View>
-          {showPhysicalWarning ? (
-            <Text style={styles.warning}>
-              Эффективное время больше физического интервала. Можно сохранить.
-            </Text>
+          {mode === 'date' ? (
+            <>
+              <Text style={styles.label}>Длительность</Text>
+              <TextInput
+                style={styles.input}
+                value={minutesText}
+                onChangeText={setMinutesText}
+                placeholder="90, 1:30, 95 минут"
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </>
           ) : null}
 
           {errors.map((error) => (
