@@ -1,4 +1,4 @@
-import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 /**
  * Тикет — задача/дело. `accountingMinutes` и `accountingDate` денормализованы из отрезков.
@@ -67,16 +67,20 @@ export const ticketIntervals = sqliteTable(
 );
 
 /**
- * Состояние активного таймера. Одна строка с фиксированным id = 1.
+ * Активные таймеры: много строк, не больше одной на тикет (`ticketId` unique).
  * Время считается от `startedAt`. Связь с открытым отрезком через `intervalId`.
  */
-export const activeTimer = sqliteTable('active_timer', {
-  id: integer('id').primaryKey(),
-  startedAt: integer('started_at').notNull(),
-  ticketId: text('ticket_id')
-    .notNull()
-    .references(() => tickets.id, { onDelete: 'cascade' }),
-  intervalId: text('interval_id')
-    .notNull()
-    .references(() => ticketIntervals.id, { onDelete: 'cascade' }),
-});
+export const activeTimer = sqliteTable(
+  'active_timer',
+  {
+    id: text('id').primaryKey(),
+    startedAt: integer('started_at').notNull(),
+    ticketId: text('ticket_id')
+      .notNull()
+      .references(() => tickets.id, { onDelete: 'cascade' }),
+    intervalId: text('interval_id')
+      .notNull()
+      .references(() => ticketIntervals.id, { onDelete: 'cascade' }),
+  },
+  (table) => [uniqueIndex('active_timer_ticket_id_uidx').on(table.ticketId)],
+);

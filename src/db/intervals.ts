@@ -116,6 +116,25 @@ export function deleteInterval(intervalId: string): void {
   db.delete(ticketIntervals).where(eq(ticketIntervals.id, intervalId)).run();
 }
 
+/** Обновить только эффективные минуты (в т.ч. у открытого отрезка). */
+export function patchIntervalMinutes(intervalId: string, accountingMinutes: number): void {
+  if (!Number.isInteger(accountingMinutes) || accountingMinutes < 0) {
+    throw new Error('Minutes must be a non-negative integer');
+  }
+  const existing = getInterval(intervalId);
+  if (!existing) {
+    throw new Error(`Interval not found: ${intervalId}`);
+  }
+  db.update(ticketIntervals)
+    .set({
+      accountingMinutes,
+      updatedAt: nowUtcMs(),
+    })
+    .where(eq(ticketIntervals.id, intervalId))
+    .run();
+  recomputeTicketAggregates(existing.ticketId);
+}
+
 export function addIntervalFromDraft(ticketId: string, draft: IntervalDraft): IntervalRow {
   const errors = validateIntervalDraft(draft);
   if (errors.length > 0) {

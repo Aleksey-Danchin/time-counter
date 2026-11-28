@@ -21,13 +21,13 @@ function ElapsedLabel({ startedAt }: { startedAt: number }) {
 }
 
 /**
- * Виджет таймера в шапке: play / elapsed + pause.
- * Старт и стоп не навигируют в тикет.
+ * Шапка: play всегда; pause + elapsed только если активен ровно один таймер.
  */
 export function HeaderTimerSlot() {
   const isVisible = useUiStore((state) => state.isTimerHeaderVisible);
   const { data: timerRows } = useLiveQuery(activeTimerLiveSelect());
-  const timer = timerRows?.[0] ?? null;
+  const timers = timerRows ?? [];
+  const single = timers.length === 1 ? timers[0]! : null;
 
   if (!isVisible) {
     return null;
@@ -43,41 +43,39 @@ export function HeaderTimerSlot() {
   }
 
   function handleStop() {
+    if (!single) {
+      return;
+    }
     try {
-      stopTimer();
+      stopTimer(single.ticketId);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Не удалось остановить таймер';
       Alert.alert('Таймер', message);
     }
   }
 
-  if (!timer) {
-    return (
-      <View style={styles.container}>
-        <Pressable
-          onPress={handleStart}
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel="Запустить таймер"
-          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
-        >
-          <Ionicons name="play" size={22} color="#2563eb" />
-        </Pressable>
-      </View>
-    );
-  }
-
   return (
     <View style={styles.container}>
-      <ElapsedLabel key={timer.startedAt} startedAt={timer.startedAt} />
+      {single ? <ElapsedLabel key={single.startedAt} startedAt={single.startedAt} /> : null}
+      {single ? (
+        <Pressable
+          onPress={handleStop}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="Остановить таймер"
+          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+        >
+          <Ionicons name="pause" size={22} color="#2563eb" />
+        </Pressable>
+      ) : null}
       <Pressable
-        onPress={handleStop}
+        onPress={handleStart}
         hitSlop={10}
         accessibilityRole="button"
-        accessibilityLabel="Остановить таймер"
+        accessibilityLabel="Запустить таймер"
         style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
       >
-        <Ionicons name="pause" size={22} color="#2563eb" />
+        <Ionicons name="play" size={22} color="#2563eb" />
       </Pressable>
     </View>
   );

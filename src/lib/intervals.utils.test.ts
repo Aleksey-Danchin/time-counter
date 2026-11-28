@@ -1,5 +1,6 @@
 import {
   resolveTicketAccountingDate,
+  sumIntervalDurations,
   sumIntervalMinutes,
   validateIntervalDraft,
 } from './intervals.utils';
@@ -8,6 +9,20 @@ describe('sumIntervalMinutes', () => {
   it('sums minutes', () => {
     expect(sumIntervalMinutes([])).toBe(0);
     expect(sumIntervalMinutes([{ accountingMinutes: 10 }, { accountingMinutes: 20 }])).toBe(30);
+  });
+});
+
+describe('sumIntervalDurations', () => {
+  it('sums physical sf + date durations; skips open', () => {
+    const start = 1_000_000;
+    const finish = start + 30 * 60_000;
+    expect(
+      sumIntervalDurations([
+        { start, finish, accountingMinutes: 99 },
+        { start: null, finish: null, accountingMinutes: 15 },
+        { start, finish: null, accountingMinutes: 0 },
+      ]),
+    ).toBe(30 + 15);
   });
 });
 
