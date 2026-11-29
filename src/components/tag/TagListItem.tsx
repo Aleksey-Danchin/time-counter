@@ -1,35 +1,37 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { tagSubtitle } from './TagListItem.utils';
-
 type TagListItemProps = {
 	name: string;
+	color?: string | null;
 	ticketCount: number;
 	archived: boolean;
 	onPress: () => void;
 };
 
-/** Строка тега на экране тегов. */
-export function TagListItem({ name, ticketCount, archived, onPress }: TagListItemProps) {
+/** Строка таблицы тегов: цвет | название | количество тикетов. */
+export function TagListItem({ name, color, ticketCount, archived, onPress }: TagListItemProps) {
 	return (
 		<Pressable
 			onPress={onPress}
 			accessibilityRole="button"
 			accessibilityLabel={`Тег ${name}`}
-			style={({ pressed }) => [styles.container, pressed && styles.pressed]}
+			style={({ pressed }) => [styles.row, pressed && styles.pressed]}
 		>
-			<View style={styles.main}>
-				<Text style={[styles.name, archived && styles.archivedName]} numberOfLines={1}>
-					{name}
-				</Text>
-				<Text style={styles.subtitle}>{tagSubtitle(ticketCount, archived)}</Text>
+			<View style={styles.colorCol}>
+				<View
+					style={[styles.colorDot, color ? { backgroundColor: color } : styles.colorDotEmpty]}
+				/>
 			</View>
+			<Text style={[styles.nameCol, archived && styles.archivedName]} numberOfLines={1}>
+				{name}
+			</Text>
+			<Text style={styles.countCol}>{ticketCount}</Text>
 		</Pressable>
 	);
 }
 
 const styles = StyleSheet.create({
-	container: {
+	row: {
 		flexDirection: 'row',
 		alignItems: 'center',
 		paddingHorizontal: 16,
@@ -41,20 +43,36 @@ const styles = StyleSheet.create({
 	pressed: {
 		backgroundColor: '#f9fafb',
 	},
-	main: {
-		flex: 1,
+	colorCol: {
+		width: 44,
+		alignItems: 'flex-start',
+		justifyContent: 'center',
 	},
-	name: {
+	colorDot: {
+		width: 16,
+		height: 16,
+		borderRadius: 8,
+	},
+	colorDotEmpty: {
+		borderWidth: 1,
+		borderColor: '#d1d5db',
+		backgroundColor: '#f9fafb',
+	},
+	nameCol: {
+		flex: 1,
 		fontSize: 16,
 		fontWeight: '500',
 		color: '#111827',
+		marginRight: 12,
 	},
 	archivedName: {
 		color: '#9ca3af',
 	},
-	subtitle: {
-		marginTop: 4,
-		fontSize: 13,
-		color: '#6b7280',
+	countCol: {
+		width: 64,
+		textAlign: 'right',
+		fontSize: 15,
+		color: '#374151',
+		fontVariant: ['tabular-nums'],
 	},
 });

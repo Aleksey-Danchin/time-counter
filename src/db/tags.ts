@@ -3,11 +3,10 @@ import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { newId } from '$lib/id.utils';
 import { nowUtcMs } from '$lib/dates.utils';
 import {
-	NO_TAG_NAME,
 	checkTagRename,
-	isProtectedTagName,
+	normalizeTagColor,
 	normalizeTagName,
-	ticketIdsNeedingTargetLink,
+	randomTagColor,
 } from '$lib/tags.utils';
 import { db } from './client';
 import { tags, ticketTags, tickets } from './schema';
@@ -23,6 +22,7 @@ export function allTagsLiveSelect() {
 		.select({
 			id: tags.id,
 			name: tags.name,
+			color: tags.color,
 			archivedAt: tags.archivedAt,
 			createdAt: tags.createdAt,
 			updatedAt: tags.updatedAt,
@@ -52,7 +52,7 @@ function getTagOrThrow(id: string): TagRow {
 }
 
 /**
- * Находит тег по нормализованному имени или создает новый.
+ * Находит тег по нормализованному имени или создает новый со случайным цветом.
  * Архивный тег с таким именем восстанавливается, а не дублируется (уникальность по `name`).
  */
 export function findOrCreateTag(rawName: string): TagRow {
@@ -75,6 +75,7 @@ export function findOrCreateTag(rawName: string): TagRow {
 	const row: TagRow = {
 		id: newId(),
 		name,
+		color: randomTagColor(),
 		archivedAt: null,
 		createdAt: now,
 		updatedAt: now,
@@ -83,26 +84,48 @@ export function findOrCreateTag(rawName: string): TagRow {
 	return row;
 }
 
-/** Если теги не выбраны — подставляет системный тег `no tag`. */
-export function ensureTagIds(tagIds: string[]): string[] {
-	if (tagIds.length > 0) {
-		return tagIds;
+/** Создание тега вручную (из экрана тегов). Если цвет не задан — назначается случайный. */
+export function createTag(rawName: string, rawColor?: string | null): TagRow {
+	const name = normalizeTagName(rawName);
+	if (name.length === 0) {
+		throw new Error('Введите название тега');
 	}
-	return [findOrCreateTag(NO_TAG_NAME).id];
+
+	const existing = db.select().from(tags).where(eq(tags.name, name)).get();
+	if (existing) {
+		throw new Error(`Тег «${existing.name}» уже существует`);
+	}
+
+	const normalizedColor = rawColor === undefined ? randomTagColor() : normalizeTagColor(rawColor);
+	if (normalizedColor === undefined) {
+		throw new Error('Цвет должен быть в формате #RRGGBB (например #3b82f6)');
+	}
+
+	const now = nowUtcMs();
+	const row: TagRow = {
+		id: newId(),
+		name,
+		color: normalizedColor,
+		archivedAt: null,
+		createdAt: now,
+		updatedAt: now,
+	};
+	db.insert(tags).values(row).run();
+	return row;
 }
 
-/**
- * Переименование тега. Если имя занято другим тегом, бросает ошибку:
- * UI должен предложить объединение через `mergeTags`.
- */
+/** Возвращает уникальный список ID тегов (может быть пустым). */
+export function ensureTagIds(tagIds: string[]): string[] {
+	return [...new Set(tagIds)];
+}
+
+/** Переименование тега. Если имя занято другим тегом, бросает ошибку. */
 export function renameTag(id: string, rawName: string): TagRow {
 	const tag = getTagOrThrow(id);
 	const allTags = db.select({ id: tags.id, name: tags.name }).from(tags).all();
 	const check = checkTagRename(rawName, tag, allTags);
 
 	switch (check.kind) {
-		case 'protected':
-			throw new Error('Системный тег нельзя переименовать');
 		case 'empty':
 			throw new Error('Название тега не может быть пустым');
 		case 'unchanged':
@@ -117,11 +140,19 @@ export function renameTag(id: string, rawName: string): TagRow {
 	}
 }
 
-export function archiveTag(id: string): void {
+export function updateTagColor(id: string, rawColor: string | null): TagRow {
 	const tag = getTagOrThrow(id);
-	if (isProtectedTagName(tag.name)) {
-		throw new Error('Системный тег нельзя архивировать');
+	const normalized = normalizeTagColor(rawColor);
+	if (normalized === undefined) {
+		throw new Error('Цвет должен быть в формате #RRGGBB (например #3b82f6)');
 	}
+	const now = nowUtcMs();
+	db.update(tags).set({ color: normalized, updatedAt: now }).where(eq(tags.id, id)).run();
+	return { ...tag, color: normalized, updatedAt: now };
+}
+
+export function archiveTag(id: string): void {
+	getTagOrThrow(id);
 	const now = nowUtcMs();
 	db.update(tags).set({ archivedAt: now, updatedAt: now }).where(eq(tags.id, id)).run();
 }
@@ -131,45 +162,11 @@ export function unarchiveTag(id: string): void {
 	db.update(tags).set({ archivedAt: null, updatedAt: nowUtcMs() }).where(eq(tags.id, id)).run();
 }
 
-/**
- * Объединение: все тикеты исходного тега получают целевой, исходный тег удаляется.
- * Дубли связок не создаются (см. `ticketIdsNeedingTargetLink`).
- */
-export function mergeTags(sourceId: string, targetId: string): void {
-	if (sourceId === targetId) {
-		throw new Error('Нельзя объединить тег с самим собой');
-	}
-
+/** Удаление тега и его связок с тикетами. */
+export function deleteTag(id: string): void {
+	getTagOrThrow(id);
 	db.transaction((tx) => {
-		const source = tx.select().from(tags).where(eq(tags.id, sourceId)).get();
-		const target = tx.select().from(tags).where(eq(tags.id, targetId)).get();
-		if (!source || !target) {
-			throw new Error('Тег не найден');
-		}
-
-		const sourceTicketIds = tx
-			.select({ ticketId: ticketTags.ticketId })
-			.from(ticketTags)
-			.where(eq(ticketTags.tagId, sourceId))
-			.all()
-			.map((row) => row.ticketId);
-
-		const targetTicketIds = tx
-			.select({ ticketId: ticketTags.ticketId })
-			.from(ticketTags)
-			.where(eq(ticketTags.tagId, targetId))
-			.all()
-			.map((row) => row.ticketId);
-
-		const toLink = ticketIdsNeedingTargetLink(sourceTicketIds, targetTicketIds);
-		if (toLink.length > 0) {
-			tx.insert(ticketTags)
-				.values(toLink.map((ticketId) => ({ ticketId, tagId: targetId })))
-				.run();
-		}
-
-		tx.delete(ticketTags).where(eq(ticketTags.tagId, sourceId)).run();
-		tx.delete(tags).where(eq(tags.id, sourceId)).run();
-		tx.update(tags).set({ updatedAt: nowUtcMs() }).where(eq(tags.id, targetId)).run();
+		tx.delete(ticketTags).where(eq(ticketTags.tagId, id)).run();
+		tx.delete(tags).where(eq(tags.id, id)).run();
 	});
 }

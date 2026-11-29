@@ -18,7 +18,7 @@ import {
 	type NativeScrollEvent,
 	type NativeSyntheticEvent,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
 	IntervalEditorModal,
@@ -62,7 +62,6 @@ type TicketFormProps = {
 export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
 	const existing = ticketId ? getTicket(ticketId) : null;
 	const navigation = useNavigation();
-	const insets = useSafeAreaInsets();
 	const pagesRef = useRef<ComponentRef<typeof ScrollView>>(null);
 	const tagFieldFocusedRef = useRef(false);
 
@@ -73,6 +72,7 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
 	const isThisTicketRunning = activeForTicket != null;
 
 	const [pageWidth, setPageWidth] = useState(0);
+	const [activePage, setActivePage] = useState(0);
 	const [keyboardHeight, setKeyboardHeight] = useState(0);
 	const [title, setTitle] = useState(existing?.title ?? '');
 	const [description, setDescription] = useState(existing?.description ?? '');
@@ -178,8 +178,15 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
 		}
 	};
 
-	const onPagesMomentumEnd = (_event: NativeSyntheticEvent<NativeScrollEvent>) => {
-		// pages are unlabeled; no state needed beyond scroll position
+	const onPagesMomentumEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+		if (pageWidth <= 0) {
+			return;
+		}
+		const index = Math.max(
+			0,
+			Math.min(2, Math.round(event.nativeEvent.contentOffset.x / pageWidth)),
+		);
+		setActivePage(index);
 	};
 
 	const selectTag = (tag: TagRow) => {
@@ -367,7 +374,8 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
 		}
 		try {
 			if (isThisTicketRunning) {
-				stopTimer(ticketId);
+				const updated = stopTimer(ticketId);
+				setEffectiveText(formatMinutes(updated.accountingMinutes));
 			} else {
 				startTimerOnTicket(ticketId);
 			}
@@ -386,7 +394,6 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
 		);
 	}
 
-	const stickyBottomPad = Math.max(insets.bottom, 8);
 	const editorReadOnlyBounds = Boolean(
 		editorInitial?.id &&
 		intervals.some(
@@ -571,7 +578,16 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
 					<View style={styles.flex} />
 				)}
 
-				<View style={[styles.stickyFooter, { paddingBottom: stickyBottomPad }]}>
+				<View style={styles.pointsBar} accessibilityRole="adjustable">
+					{[0, 1, 2].map((index) => (
+						<View
+							key={index}
+							style={[styles.pointDot, activePage === index && styles.pointDotActive]}
+						/>
+					))}
+				</View>
+
+				<SafeAreaView edges={['bottom']} style={styles.stickyFooter}>
 					<View style={styles.footerRow}>
 						{ticketId ? (
 							<Pressable
@@ -595,7 +611,7 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
 							<Text style={styles.saveButtonText}>{saving ? 'Сохранение…' : 'Сохранить'}</Text>
 						</Pressable>
 					</View>
-				</View>
+				</SafeAreaView>
 			</View>
 
 			{editorOpen ? (
@@ -618,7 +634,7 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
 			>
 				<View style={styles.menuBackdrop}>
 					<Pressable style={StyleSheet.absoluteFill} onPress={() => setMenuOpen(false)} />
-					<View style={styles.menuSheet}>
+					<SafeAreaView edges={['bottom']} style={styles.menuSheet}>
 						<Pressable style={styles.menuItem} onPress={handleSave} disabled={saving}>
 							<Text style={styles.menuItemText}>{saving ? 'Сохранение…' : 'Сохранить'}</Text>
 						</Pressable>
@@ -651,7 +667,7 @@ export function TicketForm({ ticketId, onSaved, onDeleted }: TicketFormProps) {
 						<Pressable style={styles.menuItem} onPress={() => setMenuOpen(false)}>
 							<Text style={styles.menuItemMuted}>Отмена</Text>
 						</Pressable>
-					</View>
+					</SafeAreaView>
 				</View>
 			</Modal>
 		</KeyboardAvoidingView>
@@ -794,6 +810,23 @@ const styles = StyleSheet.create({
 	},
 	suggestionText: { fontSize: 15, color: '#111827' },
 	suggestionCreate: { fontSize: 15, color: '#2563eb', fontWeight: '500' },
+	pointsBar: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		justifyContent: 'center',
+		gap: 8,
+		paddingVertical: 8,
+		backgroundColor: '#fff',
+	},
+	pointDot: {
+		width: 8,
+		height: 8,
+		borderRadius: 4,
+		backgroundColor: '#d1d5db',
+	},
+	pointDotActive: {
+		backgroundColor: '#2563eb',
+	},
 	stickyFooter: {
 		borderTopWidth: StyleSheet.hairlineWidth,
 		borderTopColor: '#e5e7eb',
@@ -832,7 +865,6 @@ const styles = StyleSheet.create({
 		backgroundColor: '#fff',
 		borderTopLeftRadius: 16,
 		borderTopRightRadius: 16,
-		paddingBottom: 24,
 		overflow: 'hidden',
 		zIndex: 1,
 	},

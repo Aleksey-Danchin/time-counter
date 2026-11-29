@@ -1,17 +1,33 @@
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { router } from 'expo-router';
-import { useMemo } from 'react';
+import { router, type Href } from 'expo-router';
+import { useMemo, useRef } from 'react';
 import { Alert, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 
 import { DayHeader } from '$components/ticket/DayHeader';
 import { TicketListItem } from '$components/ticket/TicketListItem';
-import { activeTimerLiveSelect, stopTimer } from '$db/activeTimer';
-import { loadTagsForTicketIds, ticketsLiveSelect } from '$db/tickets';
+import { activeTimerLiveSelect, startTimerOnTicket, stopTimer } from '$db/activeTimer';
+import { loadTagsForTicketIds, ticketsLiveSelect, type TicketWithTags } from '$db/tickets';
 import { groupTicketsByDay } from '$lib/tickets.utils';
+
+type TicketSection =
+	| { kind: 'running'; key: string; data: TicketWithTags[] }
+	| { kind: 'day'; key: string; date: string; totalMinutes: number; data: TicketWithTags[] };
+
+const NAV_DEBOUNCE_MS = 400;
 
 export default function TicketsScreen() {
 	const { data: ticketRows } = useLiveQuery(ticketsLiveSelect());
 	const { data: timerRows } = useLiveQuery(activeTimerLiveSelect());
+	const lastNavAtRef = useRef(0);
+
+	const navigateOnce = (href: Href) => {
+		const now = Date.now();
+		if (now - lastNavAtRef.current < NAV_DEBOUNCE_MS) {
+			return;
+		}
+		lastNavAtRef.current = now;
+		router.navigate(href);
+	};
 
 	const timersByTicket = useMemo(() => {
 		const map = new Map<string, number>();
@@ -21,7 +37,7 @@ export default function TicketsScreen() {
 		return map;
 	}, [timerRows]);
 
-	const ticketsWithTags = useMemo(() => {
+	const ticketsWithTags = useMemo<TicketWithTags[]>(() => {
 		const rows = ticketRows ?? [];
 		const tagsByTicket = loadTagsForTicketIds(rows.map((row) => row.id));
 		return rows.map((row) => ({
@@ -30,7 +46,32 @@ export default function TicketsScreen() {
 		}));
 	}, [ticketRows]);
 
-	const sections = useMemo(() => groupTicketsByDay(ticketsWithTags), [ticketsWithTags]);
+	const sections = useMemo<TicketSection[]>(() => {
+		const result: TicketSection[] = [];
+		const runningTickets = ticketsWithTags.filter((ticket) => timersByTicket.has(ticket.id));
+		if (runningTickets.length > 0) {
+			result.push({ kind: 'running', key: 'running', data: runningTickets });
+		}
+		for (const day of groupTicketsByDay(ticketsWithTags)) {
+			result.push({
+				kind: 'day',
+				key: day.date,
+				date: day.date,
+				totalMinutes: day.totalMinutes,
+				data: day.data,
+			});
+		}
+		return result;
+	}, [ticketsWithTags, timersByTicket]);
+
+	const handleStart = (ticketId: string) => {
+		try {
+			startTimerOnTicket(ticketId);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : 'Не удалось запустить таймер';
+			Alert.alert('Таймер', message);
+		}
+	};
 
 	const handleStop = (ticketId: string) => {
 		try {
@@ -49,13 +90,26 @@ export default function TicketsScreen() {
 					<Text style={styles.emptySubtitle}>Нажмите «+ Новый тикет» или play в шапке</Text>
 				</View>
 			) : (
-				<SectionList
+				<SectionList<TicketWithTags, TicketSection>
 					sections={sections}
-					keyExtractor={(item) => item.id}
+					keyExtractor={(item, index) => `${item.id}-${index}`}
 					stickySectionHeadersEnabled
-					renderSectionHeader={({ section }) => (
-						<DayHeader date={section.date} totalMinutes={section.totalMinutes} />
-					)}
+					renderSectionHeader={({ section }) =>
+						section.kind === 'running' ? (
+							<View style={styles.runningHeader}>
+								<Text style={styles.runningHeaderText}>Активные таймеры</Text>
+							</View>
+						) : (
+							<DayHeader date={section.date} totalMinutes={section.totalMinutes} />
+						)
+					}
+					renderSectionFooter={({ section }) =>
+						section.kind === 'running' ? (
+							<View style={styles.runningDividerWrap}>
+								<View style={styles.runningDivider} />
+							</View>
+						) : null
+					}
 					renderItem={({ item }) => {
 						const startedAt = timersByTicket.get(item.id);
 						const isRunning = startedAt != null;
@@ -66,7 +120,8 @@ export default function TicketsScreen() {
 								accountingMinutes={item.accountingMinutes}
 								isRunning={isRunning}
 								runningStartedAt={startedAt ?? null}
-								onPress={() => router.push(`/ticket/${item.id}`)}
+								onPress={() => navigateOnce(`/ticket/${item.id}`)}
+								onStart={!isRunning ? () => handleStart(item.id) : undefined}
 								onStop={isRunning ? () => handleStop(item.id) : undefined}
 							/>
 						);
@@ -78,7 +133,7 @@ export default function TicketsScreen() {
 			<View style={styles.actionsBar}>
 				<Pressable
 					style={({ pressed }) => [styles.addButton, pressed && styles.addButtonPressed]}
-					onPress={() => router.push('/ticket/new')}
+					onPress={() => navigateOnce('/ticket/new')}
 					accessibilityRole="button"
 					accessibilityLabel="Создать тикет"
 				>
@@ -96,6 +151,27 @@ const styles = StyleSheet.create({
 	},
 	listContent: {
 		paddingBottom: 16,
+	},
+	runningHeader: {
+		paddingHorizontal: 16,
+		paddingVertical: 8,
+		backgroundColor: '#dbeafe',
+		borderBottomWidth: StyleSheet.hairlineWidth,
+		borderBottomColor: '#bfdbfe',
+	},
+	runningHeaderText: {
+		fontSize: 13,
+		fontWeight: '600',
+		color: '#1e40af',
+	},
+	runningDividerWrap: {
+		paddingVertical: 14,
+		backgroundColor: '#fff',
+	},
+	runningDivider: {
+		height: 1,
+		marginHorizontal: 24,
+		backgroundColor: '#d1d5db',
 	},
 	empty: {
 		flex: 1,

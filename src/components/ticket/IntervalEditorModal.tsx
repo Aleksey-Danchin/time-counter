@@ -1,3 +1,4 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import DateTimePicker, {
 	DateTimePickerAndroid,
 	type DateTimePickerEvent,
@@ -16,7 +17,7 @@ import {
 	type NativeScrollEvent,
 	type NativeSyntheticEvent,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { INTERVAL_EDITOR_ERROR_LABELS } from './IntervalEditorModal.utils';
 import {
@@ -47,7 +48,7 @@ type IntervalEditorModalProps = {
 
 type PickerTarget = 'startDate' | 'startTime' | 'finishDate' | 'finishTime' | 'date';
 
-/** Модалка создания/редактирования отрезка (режимы дата / интервал). */
+/** Модалка создания/редактирования отрезка: 2 свайп-страницы (дата / интервал). */
 export function IntervalEditorModal({
 	visible,
 	initial,
@@ -56,9 +57,8 @@ export function IntervalEditorModal({
 	onSave,
 	onDelete,
 }: IntervalEditorModalProps) {
-	const insets = useSafeAreaInsets();
-	const carouselRef = useRef<ComponentRef<typeof ScrollView>>(null);
-	const [carouselWidth, setCarouselWidth] = useState(0);
+	const pagesRef = useRef<ComponentRef<typeof ScrollView>>(null);
+	const [pageWidth, setPageWidth] = useState(0);
 	const [mode, setMode] = useState<TicketMode>(() => initial?.mode ?? 'date');
 	const [start, setStart] = useState<number | null>(() => initial?.start ?? null);
 	const [finish, setFinish] = useState<number | null>(() => initial?.finish ?? null);
@@ -95,18 +95,18 @@ export function IntervalEditorModal({
 		setFinish(nextFinish);
 	};
 
-	const onCarouselLayout = (event: LayoutChangeEvent) => {
+	const onPagesLayout = (event: LayoutChangeEvent) => {
 		const width = Math.round(event.nativeEvent.layout.width);
-		if (width > 0 && width !== carouselWidth) {
-			setCarouselWidth(width);
+		if (width > 0 && width !== pageWidth) {
+			setPageWidth(width);
 		}
 	};
 
-	const onCarouselMomentumEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-		if (carouselWidth <= 0 || readOnlyBounds) {
+	const onPagesMomentumEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+		if (pageWidth <= 0 || readOnlyBounds) {
 			return;
 		}
-		const pageIndex = Math.round(event.nativeEvent.contentOffset.x / carouselWidth);
+		const pageIndex = Math.round(event.nativeEvent.contentOffset.x / pageWidth);
 		switchMode(pageIndex === 1 ? 'interval' : 'date');
 	};
 
@@ -135,8 +135,7 @@ export function IntervalEditorModal({
 			target === 'finishDate'
 				? mergeDateAndTime(selected, baseFinish)
 				: mergeDateAndTime(baseFinish, selected);
-		const nextFinish = nextFinishDate.getTime();
-		setFinish(nextFinish);
+		setFinish(nextFinishDate.getTime());
 	};
 
 	const pickerDateForTarget = (target: PickerTarget): Date => {
@@ -205,124 +204,128 @@ export function IntervalEditorModal({
 			presentationStyle="pageSheet"
 			onRequestClose={onClose}
 		>
-			<View style={[styles.screen, { paddingTop: Math.max(insets.top, 12) }]}>
+			<SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
 				<View style={styles.header}>
-					<Pressable onPress={onClose} hitSlop={8}>
-						<Text style={styles.headerAction}>Отмена</Text>
+					<Pressable
+						onPress={onClose}
+						hitSlop={10}
+						accessibilityRole="button"
+						accessibilityLabel="Назад"
+						style={styles.headerBack}
+					>
+						<Ionicons name="arrow-back" size={24} color="#111827" />
 					</Pressable>
 					<Text style={styles.headerTitle}>{initial?.id ? 'Отрезок' : 'Новый отрезок'}</Text>
-					<Pressable onPress={handleSave} hitSlop={8}>
-						<Text style={styles.headerActionStrong}>Готово</Text>
-					</Pressable>
+					<View style={styles.headerSpacer} />
 				</View>
 
-				<ScrollView
-					contentContainerStyle={[styles.content, { paddingBottom: 24 + insets.bottom }]}
-					keyboardShouldPersistTaps="handled"
-				>
-					<View style={styles.carouselSection} onLayout={onCarouselLayout}>
-						{carouselWidth > 0 ? (
+				<View style={styles.flex} onLayout={onPagesLayout}>
+					{pageWidth > 0 ? (
+						<ScrollView
+							ref={pagesRef}
+							key={`iv-${pageWidth}-${readOnlyBounds}`}
+							horizontal
+							pagingEnabled
+							scrollEnabled={!readOnlyBounds}
+							showsHorizontalScrollIndicator={false}
+							onMomentumScrollEnd={onPagesMomentumEnd}
+							keyboardShouldPersistTaps="handled"
+							decelerationRate="fast"
+							snapToInterval={pageWidth}
+							snapToAlignment="start"
+							disableIntervalMomentum
+							contentOffset={{ x: mode === 'interval' ? pageWidth : 0, y: 0 }}
+						>
+							{/* Page 1: дата + длительность */}
 							<ScrollView
-								ref={carouselRef}
-								key={`iv-${carouselWidth}-${mode}-${readOnlyBounds}`}
-								horizontal
-								pagingEnabled
-								nestedScrollEnabled
-								scrollEnabled={!readOnlyBounds}
-								showsHorizontalScrollIndicator={false}
-								onMomentumScrollEnd={onCarouselMomentumEnd}
+								style={{ width: pageWidth }}
+								contentContainerStyle={styles.page}
 								keyboardShouldPersistTaps="handled"
-								decelerationRate="fast"
-								snapToInterval={carouselWidth}
-								snapToAlignment="start"
-								disableIntervalMomentum
-								contentOffset={{ x: mode === 'interval' ? carouselWidth : 0, y: 0 }}
 							>
-								<View style={[styles.carouselPage, { width: carouselWidth }]}>
-									<Text style={styles.subLabel}>
-										{labelWithWeekday('Дата учета', accountingWeekdayDate)}
+								<Text style={styles.label}>
+									{labelWithWeekday('Дата учета', accountingWeekdayDate)}
+								</Text>
+								<Pressable style={styles.pickerButton} onPress={() => openPicker('date')}>
+									<Text style={styles.pickerButtonText}>{accountingDate}</Text>
+								</Pressable>
+
+								<Text style={styles.label}>Длительность</Text>
+								<TextInput
+									style={styles.input}
+									value={minutesText}
+									onChangeText={setMinutesText}
+									placeholder="90, 1:30, 95 минут"
+									autoCapitalize="none"
+									autoCorrect={false}
+								/>
+
+								{errors.map((error) => (
+									<Text key={error} style={styles.errorText}>
+										{error}
 									</Text>
-									<Pressable style={styles.pickerButton} onPress={() => openPicker('date')}>
-										<Text style={styles.pickerButtonText}>{accountingDate}</Text>
+								))}
+							</ScrollView>
+
+							{/* Page 2: старт + финиш */}
+							<ScrollView
+								style={{ width: pageWidth }}
+								contentContainerStyle={styles.page}
+								keyboardShouldPersistTaps="handled"
+							>
+								<Text style={styles.label}>{labelWithWeekday('Старт', startDate)}</Text>
+								<View style={styles.dateTimeRow}>
+									<Pressable
+										style={[styles.pickerButton, styles.dateButton]}
+										onPress={() => openPicker('startDate')}
+										disabled={readOnlyBounds}
+									>
+										<Text style={styles.pickerButtonText}>
+											{start != null ? formatDatePart(start) : 'Дата'}
+										</Text>
+									</Pressable>
+									<Pressable
+										style={[styles.pickerButton, styles.timeButton]}
+										onPress={() => openPicker('startTime')}
+										disabled={readOnlyBounds}
+									>
+										<Text style={styles.pickerButtonText}>
+											{start != null ? formatTimePart(start) : 'Время'}
+										</Text>
 									</Pressable>
 								</View>
 
-								<View style={[styles.carouselPage, { width: carouselWidth }]}>
-									<Text style={styles.subLabel}>{labelWithWeekday('Старт', startDate)}</Text>
-									<View style={styles.dateTimeRow}>
-										<Pressable
-											style={[styles.pickerButton, styles.dateButton]}
-											onPress={() => openPicker('startDate')}
-											disabled={readOnlyBounds}
-										>
-											<Text style={styles.pickerButtonText}>
-												{start != null ? formatDatePart(start) : 'Дата'}
-											</Text>
-										</Pressable>
-										<Pressable
-											style={[styles.pickerButton, styles.timeButton]}
-											onPress={() => openPicker('startTime')}
-											disabled={readOnlyBounds}
-										>
-											<Text style={styles.pickerButtonText}>
-												{start != null ? formatTimePart(start) : 'Время'}
-											</Text>
-										</Pressable>
-									</View>
-
-									<Text style={styles.subLabel}>{labelWithWeekday('Финиш', finishDate)}</Text>
-									<View style={styles.dateTimeRow}>
-										<Pressable
-											style={[styles.pickerButton, styles.dateButton]}
-											onPress={() => openPicker('finishDate')}
-											disabled={readOnlyBounds}
-										>
-											<Text style={styles.pickerButtonText}>
-												{finish != null ? formatDatePart(finish) : 'Дата'}
-											</Text>
-										</Pressable>
-										<Pressable
-											style={[styles.pickerButton, styles.timeButton]}
-											onPress={() => openPicker('finishTime')}
-											disabled={readOnlyBounds}
-										>
-											<Text style={styles.pickerButtonText}>
-												{finish != null ? formatTimePart(finish) : 'Время'}
-											</Text>
-										</Pressable>
-									</View>
+								<Text style={styles.label}>{labelWithWeekday('Финиш', finishDate)}</Text>
+								<View style={styles.dateTimeRow}>
+									<Pressable
+										style={[styles.pickerButton, styles.dateButton]}
+										onPress={() => openPicker('finishDate')}
+										disabled={readOnlyBounds}
+									>
+										<Text style={styles.pickerButtonText}>
+											{finish != null ? formatDatePart(finish) : 'Дата'}
+										</Text>
+									</Pressable>
+									<Pressable
+										style={[styles.pickerButton, styles.timeButton]}
+										onPress={() => openPicker('finishTime')}
+										disabled={readOnlyBounds}
+									>
+										<Text style={styles.pickerButtonText}>
+											{finish != null ? formatTimePart(finish) : 'Время'}
+										</Text>
+									</Pressable>
 								</View>
+
+								{errors.map((error) => (
+									<Text key={error} style={styles.errorText}>
+										{error}
+									</Text>
+								))}
 							</ScrollView>
-						) : (
-							<View style={styles.carouselPlaceholder} />
-						)}
-					</View>
-
-					{mode === 'date' ? (
-						<>
-							<Text style={styles.label}>Длительность</Text>
-							<TextInput
-								style={styles.input}
-								value={minutesText}
-								onChangeText={setMinutesText}
-								placeholder="90, 1:30, 95 минут"
-								autoCapitalize="none"
-								autoCorrect={false}
-							/>
-						</>
-					) : null}
-
-					{errors.map((error) => (
-						<Text key={error} style={styles.errorText}>
-							{error}
-						</Text>
-					))}
-
-					{onDelete && initial?.id ? (
-						<Pressable style={styles.deleteButton} onPress={onDelete}>
-							<Text style={styles.deleteButtonText}>Удалить отрезок</Text>
-						</Pressable>
-					) : null}
+						</ScrollView>
+					) : (
+						<View style={styles.flex} />
+					)}
 
 					{Platform.OS === 'ios' && iosPickerTarget != null ? (
 						<View style={styles.pickerContainer}>
@@ -337,8 +340,30 @@ export function IntervalEditorModal({
 							/>
 						</View>
 					) : null}
-				</ScrollView>
-			</View>
+				</View>
+
+				<View style={styles.stickyFooter}>
+					<View style={styles.footerRow}>
+						{onDelete ? (
+							<Pressable
+								style={styles.deleteFooterButton}
+								onPress={onDelete}
+								accessibilityRole="button"
+								accessibilityLabel="Удалить отрезок"
+							>
+								<Text style={styles.deleteFooterButtonText}>Удалить</Text>
+							</Pressable>
+						) : null}
+						<Pressable
+							style={[styles.saveButton, styles.saveButtonFlex]}
+							onPress={handleSave}
+							accessibilityRole="button"
+						>
+							<Text style={styles.saveButtonText}>Готово</Text>
+						</Pressable>
+					</View>
+				</View>
+			</SafeAreaView>
 		</Modal>
 	);
 }
@@ -348,48 +373,40 @@ const styles = StyleSheet.create({
 		flex: 1,
 		backgroundColor: '#fff',
 	},
+	flex: {
+		flex: 1,
+	},
 	header: {
 		flexDirection: 'row',
 		alignItems: 'center',
 		justifyContent: 'space-between',
-		paddingHorizontal: 16,
+		paddingHorizontal: 8,
 		paddingBottom: 12,
 		borderBottomWidth: StyleSheet.hairlineWidth,
 		borderBottomColor: '#e5e7eb',
+	},
+	headerBack: {
+		minWidth: 44,
+		padding: 8,
 	},
 	headerTitle: {
 		fontSize: 16,
 		fontWeight: '600',
 		color: '#111827',
 	},
-	headerAction: {
-		fontSize: 16,
-		color: '#6b7280',
-		minWidth: 64,
+	headerSpacer: {
+		minWidth: 44,
 	},
-	headerActionStrong: {
-		fontSize: 16,
-		fontWeight: '600',
-		color: '#2563eb',
-		minWidth: 64,
-		textAlign: 'right',
-	},
-	content: {
+	page: {
 		padding: 16,
+		paddingBottom: 24,
 	},
 	label: {
-		marginTop: 16,
+		marginTop: 12,
 		marginBottom: 6,
 		fontSize: 14,
 		fontWeight: '600',
 		color: '#111827',
-	},
-	subLabel: {
-		marginTop: 8,
-		marginBottom: 6,
-		fontSize: 13,
-		fontWeight: '500',
-		color: '#374151',
 	},
 	input: {
 		borderWidth: 1,
@@ -400,51 +417,6 @@ const styles = StyleSheet.create({
 		fontSize: 16,
 		color: '#111827',
 		backgroundColor: '#fff',
-	},
-	inputJoin: {
-		flexDirection: 'row',
-		alignItems: 'stretch',
-	},
-	inputJoinField: {
-		flex: 1,
-		minWidth: 0,
-		borderTopRightRadius: 0,
-		borderBottomRightRadius: 0,
-	},
-	inputJoinFieldSolo: {
-		borderTopRightRadius: 8,
-		borderBottomRightRadius: 8,
-	},
-	inputJoinButton: {
-		borderWidth: 1,
-		borderLeftWidth: 0,
-		borderColor: '#d1d5db',
-		borderTopRightRadius: 8,
-		borderBottomRightRadius: 8,
-		paddingHorizontal: 12,
-		justifyContent: 'center',
-		backgroundColor: '#f3f4f6',
-	},
-	inputJoinButtonText: {
-		fontSize: 14,
-		fontWeight: '600',
-		color: '#111827',
-		fontVariant: ['tabular-nums'],
-	},
-	carouselSection: {
-		borderWidth: 1,
-		borderColor: '#e5e7eb',
-		borderRadius: 10,
-		overflow: 'hidden',
-		backgroundColor: '#f9fafb',
-	},
-	carouselPage: {
-		paddingHorizontal: 12,
-		paddingTop: 4,
-		paddingBottom: 14,
-	},
-	carouselPlaceholder: {
-		height: 88,
 	},
 	dateTimeRow: {
 		flexDirection: 'row',
@@ -465,31 +437,16 @@ const styles = StyleSheet.create({
 		color: '#111827',
 		fontVariant: ['tabular-nums'],
 	},
-	warning: {
-		marginTop: 8,
-		fontSize: 13,
-		color: '#b45309',
-	},
 	errorText: {
 		marginTop: 8,
 		color: '#b91c1c',
 		fontSize: 13,
 	},
-	deleteButton: {
-		marginTop: 24,
-		paddingVertical: 14,
-		alignItems: 'center',
-	},
-	deleteButtonText: {
-		fontSize: 16,
-		fontWeight: '600',
-		color: '#b91c1c',
-	},
 	pickerContainer: {
-		marginTop: 16,
 		borderTopWidth: StyleSheet.hairlineWidth,
 		borderTopColor: '#e5e7eb',
 		paddingTop: 8,
+		backgroundColor: '#fff',
 	},
 	pickerDone: {
 		alignSelf: 'flex-end',
@@ -501,4 +458,40 @@ const styles = StyleSheet.create({
 		fontWeight: '600',
 		color: '#2563eb',
 	},
+	stickyFooter: {
+		borderTopWidth: StyleSheet.hairlineWidth,
+		borderTopColor: '#e5e7eb',
+		paddingHorizontal: 16,
+		paddingTop: 10,
+		paddingBottom: 24,
+		backgroundColor: '#fff',
+	},
+	footerRow: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: 10,
+	},
+	deleteFooterButton: {
+		borderWidth: 1,
+		borderColor: '#fecaca',
+		borderRadius: 10,
+		paddingVertical: 14,
+		paddingHorizontal: 16,
+		alignItems: 'center',
+		justifyContent: 'center',
+		backgroundColor: '#fef2f2',
+	},
+	deleteFooterButtonText: {
+		fontSize: 16,
+		fontWeight: '600',
+		color: '#b91c1c',
+	},
+	saveButton: {
+		backgroundColor: '#111827',
+		borderRadius: 10,
+		paddingVertical: 14,
+		alignItems: 'center',
+	},
+	saveButtonFlex: { flex: 1 },
+	saveButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
 });

@@ -2,7 +2,6 @@ import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { MergeTagModal } from '$components/tag/MergeTagModal';
 import { RenameTagModal } from '$components/tag/RenameTagModal';
 import { TagListItem } from '$components/tag/TagListItem';
 import { allTagsLiveSelect, type TagListRow } from '$db/tags';
@@ -14,15 +13,25 @@ export default function TagsScreen() {
 
 	const [query, setQuery] = useState('');
 	const [showArchived, setShowArchived] = useState(false);
+	const [editorOpen, setEditorOpen] = useState(false);
 	const [editingTag, setEditingTag] = useState<TagListRow | null>(null);
-	const [mergeSource, setMergeSource] = useState<TagListRow | null>(null);
 
 	const visibleTags = useMemo(() => {
-		const byArchive = showArchived ? allTags : allTags.filter((tag) => tag.archivedAt == null);
+		const byArchive = showArchived
+			? allTags.filter((tag) => tag.archivedAt != null)
+			: allTags.filter((tag) => tag.archivedAt == null);
 		return filterTagSuggestions(byArchive, query, []);
 	}, [allTags, showArchived, query]);
 
-	const hasAnyTags = allTags.length > 0;
+	const openCreate = () => {
+		setEditingTag(null);
+		setEditorOpen(true);
+	};
+
+	const openEdit = (tag: TagListRow) => {
+		setEditingTag(tag);
+		setEditorOpen(true);
+	};
 
 	return (
 		<View style={styles.screen}>
@@ -52,51 +61,52 @@ export default function TagsScreen() {
 				</Pressable>
 			</View>
 
-			{hasAnyTags ? (
-				<FlatList
-					data={visibleTags}
-					keyExtractor={(item) => item.id}
-					keyboardShouldPersistTaps="handled"
-					renderItem={({ item }) => (
-						<TagListItem
-							name={item.name}
-							ticketCount={item.ticketCount}
-							archived={item.archivedAt != null}
-							onPress={() => setEditingTag(item)}
-						/>
-					)}
-					ListEmptyComponent={
-						<Text style={styles.emptyHint}>
-							{showArchived ? 'Ничего не найдено' : 'Активных тегов не найдено'}
-						</Text>
-					}
-				/>
-			) : (
-				<View style={styles.empty}>
-					<Text style={styles.emptyTitle}>Тегов пока нет</Text>
-					<Text style={styles.emptySubtitle}>Теги создаются в редакторе тикета</Text>
-				</View>
-			)}
+			<View style={styles.tableHeader}>
+				<Text style={[styles.tableHeaderText, styles.colorCol]}>Цвет</Text>
+				<Text style={[styles.tableHeaderText, styles.nameCol]}>Название</Text>
+				<Text style={[styles.tableHeaderText, styles.countCol]}>Тикеты</Text>
+			</View>
 
-			{editingTag ? (
+			<FlatList
+				data={visibleTags}
+				keyExtractor={(item) => item.id}
+				keyboardShouldPersistTaps="handled"
+				renderItem={({ item }) => (
+					<TagListItem
+						name={item.name}
+						color={item.color}
+						ticketCount={item.ticketCount}
+						archived={item.archivedAt != null}
+						onPress={() => openEdit(item)}
+					/>
+				)}
+				ListEmptyComponent={
+					<Text style={styles.emptyHint}>
+						{showArchived ? 'Архивных тегов нет' : 'Активных тегов нет'}
+					</Text>
+				}
+			/>
+
+			<View style={styles.actionsBar}>
+				<Pressable
+					style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}
+					onPress={openCreate}
+					accessibilityRole="button"
+					accessibilityLabel="Создать тег"
+				>
+					<Text style={styles.addButtonText}>+ Новый тег</Text>
+				</Pressable>
+			</View>
+
+			{editorOpen ? (
 				<RenameTagModal
-					key={editingTag.id}
+					key={editingTag?.id ?? 'new'}
 					tag={editingTag}
 					allTags={allTags}
-					onClose={() => setEditingTag(null)}
-					onMergeRequested={(tag) => {
+					onClose={() => {
+						setEditorOpen(false);
 						setEditingTag(null);
-						setMergeSource(tag);
 					}}
-				/>
-			) : null}
-
-			{mergeSource ? (
-				<MergeTagModal
-					key={mergeSource.id}
-					source={mergeSource}
-					allTags={allTags}
-					onClose={() => setMergeSource(null)}
 				/>
 			) : null}
 		</View>
@@ -147,6 +157,32 @@ const styles = StyleSheet.create({
 	archiveToggleTextActive: {
 		color: '#fff',
 	},
+	tableHeader: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		paddingHorizontal: 16,
+		paddingVertical: 8,
+		backgroundColor: '#f9fafb',
+		borderBottomWidth: StyleSheet.hairlineWidth,
+		borderBottomColor: '#e5e7eb',
+	},
+	tableHeaderText: {
+		fontSize: 12,
+		fontWeight: '600',
+		color: '#6b7280',
+		textTransform: 'uppercase',
+	},
+	colorCol: {
+		width: 44,
+	},
+	nameCol: {
+		flex: 1,
+		marginRight: 12,
+	},
+	countCol: {
+		width: 64,
+		textAlign: 'right',
+	},
 	pressed: {
 		opacity: 0.85,
 	},
@@ -156,21 +192,23 @@ const styles = StyleSheet.create({
 		fontSize: 14,
 		color: '#6b7280',
 	},
-	empty: {
-		flex: 1,
+	actionsBar: {
+		paddingHorizontal: 16,
+		paddingVertical: 10,
+		borderTopWidth: StyleSheet.hairlineWidth,
+		borderTopColor: '#e5e7eb',
+		backgroundColor: '#fff',
+	},
+	addButton: {
+		backgroundColor: '#111827',
+		borderRadius: 10,
+		paddingVertical: 12,
 		alignItems: 'center',
 		justifyContent: 'center',
-		padding: 24,
 	},
-	emptyTitle: {
-		fontSize: 18,
+	addButtonText: {
+		color: '#fff',
+		fontSize: 16,
 		fontWeight: '600',
-		color: '#111827',
-	},
-	emptySubtitle: {
-		marginTop: 8,
-		fontSize: 14,
-		color: '#6b7280',
-		textAlign: 'center',
 	},
 });

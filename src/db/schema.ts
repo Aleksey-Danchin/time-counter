@@ -33,6 +33,7 @@ export const tickets = sqliteTable(
 export const tags = sqliteTable('tags', {
 	id: text('id').primaryKey(),
 	name: text('name').notNull().unique(),
+	color: text('color'),
 	archivedAt: integer('archived_at'),
 	createdAt: integer('created_at').notNull(),
 	updatedAt: integer('updated_at').notNull(),
