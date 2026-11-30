@@ -13,10 +13,10 @@ import { tags, ticketTags, tickets } from './schema';
 
 export type TagRow = typeof tags.$inferSelect;
 
-/** Строка экрана тегов: тег + число неудаленных тикетов. */
+/** Строка экрана тегов: тег + число неудаленных и неархивных тикетов. */
 export type TagListRow = TagRow & { ticketCount: number };
 
-/** Запрос для useLiveQuery: все теги (включая архивные) с числом тикетов. */
+/** Запрос для useLiveQuery: все теги (включая архивные) с числом активных тикетов. */
 export function allTagsLiveSelect() {
 	return db
 		.select({
@@ -30,7 +30,14 @@ export function allTagsLiveSelect() {
 		})
 		.from(tags)
 		.leftJoin(ticketTags, eq(ticketTags.tagId, tags.id))
-		.leftJoin(tickets, and(eq(tickets.id, ticketTags.ticketId), isNull(tickets.deletedAt)))
+		.leftJoin(
+			tickets,
+			and(
+				eq(tickets.id, ticketTags.ticketId),
+				isNull(tickets.deletedAt),
+				isNull(tickets.archivedAt),
+			),
+		)
 		.groupBy(tags.id)
 		.orderBy(asc(tags.name));
 }

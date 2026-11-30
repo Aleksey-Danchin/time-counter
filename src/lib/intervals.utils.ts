@@ -38,9 +38,8 @@ export function sumIntervalDurations(
 }
 
 /**
- * Денормализованная дата учета тикета:
- * - дата последнего закрытого отрезка;
- * - если закрытых нет — accountingDate открытого;
+ * Денормализованная дата учета тикета — самая старая дата среди отрезков:
+ * - минимальная `accountingDate` по всем отрезкам (закрытым, открытым и date-режиму);
  * - если отрезков нет — null.
  */
 export function resolveTicketAccountingDate(intervals: IntervalLike[]): string | null {
@@ -48,22 +47,10 @@ export function resolveTicketAccountingDate(intervals: IntervalLike[]): string |
 		return null;
 	}
 
-	const closed = intervals.filter((interval) => interval.finish != null || interval.start == null);
-	const pool = closed.length > 0 ? closed : intervals;
-
-	const sorted = [...pool].sort((a, b) => {
-		const aKey = a.finish ?? a.start ?? a.accountingDate;
-		const bKey = b.finish ?? b.start ?? b.accountingDate;
-		if (aKey < bKey) {
-			return -1;
-		}
-		if (aKey > bKey) {
-			return 1;
-		}
-		return 0;
-	});
-
-	return sorted[sorted.length - 1]!.accountingDate;
+	return intervals.reduce(
+		(oldest, interval) => (interval.accountingDate < oldest ? interval.accountingDate : oldest),
+		intervals[0]!.accountingDate,
+	);
 }
 
 export function accountingDateForInterval(

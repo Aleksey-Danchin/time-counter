@@ -340,18 +340,54 @@ export function updateTicket(
 	return updated;
 }
 
-export function softDeleteTicket(id: string): void {
+export function softDeleteTickets(ids: string[]): void {
+	if (ids.length === 0) {
+		return;
+	}
 	const now = nowUtcMs();
 	db.update(tickets)
 		.set({
 			deletedAt: now,
 			updatedAt: now,
 		})
-		.where(and(eq(tickets.id, id), isNull(tickets.deletedAt)))
+		.where(and(inArray(tickets.id, ids), isNull(tickets.deletedAt)))
 		.run();
 }
 
-/** Запрос для useLiveQuery: все неудаленные тикеты (включая бегущие). */
+export function softDeleteTicket(id: string): void {
+	softDeleteTickets([id]);
+}
+
+/** Архивация набора тикетов: скрывает из активного списка, не удаляя данные. */
+export function archiveTickets(ids: string[]): void {
+	if (ids.length === 0) {
+		return;
+	}
+	const now = nowUtcMs();
+	db.update(tickets)
+		.set({
+			archivedAt: now,
+			updatedAt: now,
+		})
+		.where(and(inArray(tickets.id, ids), isNull(tickets.deletedAt)))
+		.run();
+}
+
+export function unarchiveTickets(ids: string[]): void {
+	if (ids.length === 0) {
+		return;
+	}
+	const now = nowUtcMs();
+	db.update(tickets)
+		.set({
+			archivedAt: null,
+			updatedAt: now,
+		})
+		.where(and(inArray(tickets.id, ids), isNull(tickets.deletedAt)))
+		.run();
+}
+
+/** Запрос для useLiveQuery: все неудаленные тикеты (включая архивные; архив фильтрует UI). */
 export function ticketsLiveSelect() {
 	return db
 		.select()

@@ -31,32 +31,57 @@ describe('resolveTicketAccountingDate', () => {
 		expect(resolveTicketAccountingDate([])).toBeNull();
 	});
 
-	it('uses last closed interval by finish', () => {
+	it('uses the oldest interval date', () => {
 		expect(
 			resolveTicketAccountingDate([
-				{
-					start: 1,
-					finish: 100,
-					accountingMinutes: 1,
-					accountingDate: '2026-01-01',
-				},
 				{
 					start: 200,
 					finish: 300,
 					accountingMinutes: 2,
 					accountingDate: '2026-01-03',
 				},
+				{
+					start: 1,
+					finish: 100,
+					accountingMinutes: 1,
+					accountingDate: '2026-01-01',
+				},
 			]),
-		).toBe('2026-01-03');
+		).toBe('2026-01-01');
 	});
 
-	it('falls back to open interval when none closed', () => {
+	it('takes open and date-only intervals into account', () => {
 		expect(
 			resolveTicketAccountingDate([
 				{
 					start: 1,
 					finish: null,
 					accountingMinutes: 0,
+					accountingDate: '2026-02-01',
+				},
+				{
+					start: 100,
+					finish: 200,
+					accountingMinutes: 1,
+					accountingDate: '2026-01-05',
+				},
+				{
+					start: null,
+					finish: null,
+					accountingMinutes: 30,
+					accountingDate: '2026-01-10',
+				},
+			]),
+		).toBe('2026-01-05');
+	});
+
+	it('returns the only interval date', () => {
+		expect(
+			resolveTicketAccountingDate([
+				{
+					start: null,
+					finish: null,
+					accountingMinutes: 15,
 					accountingDate: '2026-02-01',
 				},
 			]),

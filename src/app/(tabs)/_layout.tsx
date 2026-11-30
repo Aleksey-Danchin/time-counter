@@ -5,6 +5,7 @@ import { PanResponder, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppDrawer } from '$components/AppDrawer';
 import { HeaderTimerSlot } from '$components/HeaderTimerSlot';
+import { useUiStore } from '$store/ui';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -14,6 +15,7 @@ function TabIcon({ name, color, size }: { name: IconName; color: string; size: n
 
 export default function TabsLayout() {
 	const [drawerOpen, setDrawerOpen] = useState(false);
+	const isSelectionActive = useUiStore((state) => state.isTicketSelectionActive);
 
 	const edgeSwipeResponder = useMemo(
 		() =>
@@ -53,6 +55,8 @@ export default function TabsLayout() {
 					name="index"
 					options={{
 						title: 'Тикеты',
+						// В режиме мультивыбора нижнюю панель действий показываем вместо табов.
+						tabBarStyle: isSelectionActive ? { display: 'none' } : undefined,
 						tabBarIcon: ({ color, size }) => (
 							<TabIcon name="list-outline" color={String(color)} size={size} />
 						),

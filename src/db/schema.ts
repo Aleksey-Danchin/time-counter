@@ -22,10 +22,12 @@ export const tickets = sqliteTable(
 		createdAt: integer('created_at').notNull(),
 		updatedAt: integer('updated_at').notNull(),
 		deletedAt: integer('deleted_at'),
+		archivedAt: integer('archived_at'),
 	},
 	(table) => [
 		index('tickets_accounting_date_idx').on(table.accountingDate),
 		index('tickets_deleted_at_idx').on(table.deletedAt),
+		index('tickets_archived_at_idx').on(table.archivedAt),
 	],
 );
 

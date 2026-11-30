@@ -6,6 +6,8 @@ import m0001 from './0001_active_timer_ticket_id.sql';
 import m0002 from './0002_ticket_intervals.sql';
 import m0003 from './0003_multi_active_timer.sql';
 import m0004 from './0004_tag_color.sql';
+import m0005 from './0005_oldest_ticket_date.sql';
+import m0006 from './0006_pale_the_professor.sql';
 
   export default {
     journal,
@@ -14,7 +16,9 @@ import m0004 from './0004_tag_color.sql';
 m0001,
 m0002,
 m0003,
-m0004
+m0004,
+m0005,
+m0006
     }
   }
   
