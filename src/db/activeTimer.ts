@@ -142,6 +142,21 @@ export function stopTimer(ticketId?: string, finishAt: number = nowUtcMs()): Tic
 
 	closeInterval(timer.intervalId, finishAt, duration);
 	clearActiveTimerForTicket(timer.ticketId);
+
+	const before = getTicket(timer.ticketId);
+	if (!before) {
+		throw new Error('Failed to read ticket after stop');
+	}
+
+	// К эффективному времени тикета прибавляем длительность только что остановленного отрезка.
+	db.update(tickets)
+		.set({
+			accountingMinutes: before.accountingMinutes + duration,
+			updatedAt: nowUtcMs(),
+		})
+		.where(eq(tickets.id, timer.ticketId))
+		.run();
+
 	recomputeTicketAggregates(timer.ticketId);
 
 	const ticket = getTicket(timer.ticketId);

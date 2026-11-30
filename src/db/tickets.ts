@@ -20,7 +20,7 @@ import { ensureTagIds } from './tags';
 import { tags, ticketTags, tickets } from './schema';
 
 export type TicketRow = typeof tickets.$inferSelect;
-export type TagSummary = { id: string; name: string };
+export type TagSummary = { id: string; name: string; color: string | null };
 
 export type TicketWithTags = TicketRow & {
 	tags: TagSummary[];
@@ -63,6 +63,7 @@ export function loadTagsForTicketIds(ticketIds: string[]): Map<string, TagSummar
 			ticketId: ticketTags.ticketId,
 			id: tags.id,
 			name: tags.name,
+			color: tags.color,
 		})
 		.from(ticketTags)
 		.innerJoin(tags, eq(ticketTags.tagId, tags.id))
@@ -72,7 +73,7 @@ export function loadTagsForTicketIds(ticketIds: string[]): Map<string, TagSummar
 
 	for (const row of rows) {
 		const list = result.get(row.ticketId) ?? [];
-		list.push({ id: row.id, name: row.name });
+		list.push({ id: row.id, name: row.name, color: row.color });
 		result.set(row.ticketId, list);
 	}
 
@@ -132,9 +133,11 @@ export function createTimerTicketStub(accountingDate: string): TicketWithTags {
 			})
 			.run();
 
-		tx.insert(ticketTags)
-			.values(tagIds.map((tagId) => ({ ticketId: id, tagId })))
-			.run();
+		if (tagIds.length > 0) {
+			tx.insert(ticketTags)
+				.values(tagIds.map((tagId) => ({ ticketId: id, tagId })))
+				.run();
+		}
 	});
 
 	const created = getTicket(id);
@@ -173,9 +176,11 @@ export function updateTicketMeta(id: string, draft: TicketMetaDraft): TicketWith
 		tx.update(tickets).set(patch).where(eq(tickets.id, id)).run();
 
 		tx.delete(ticketTags).where(eq(ticketTags.ticketId, id)).run();
-		tx.insert(ticketTags)
-			.values(meta.tagIds.map((tagId) => ({ ticketId: id, tagId })))
-			.run();
+		if (meta.tagIds.length > 0) {
+			tx.insert(ticketTags)
+				.values(meta.tagIds.map((tagId) => ({ ticketId: id, tagId })))
+				.run();
+		}
 	});
 
 	const updated = getTicket(id);
@@ -224,9 +229,11 @@ export function createTicketWithIntervals(
 			})
 			.run();
 
-		tx.insert(ticketTags)
-			.values(normalized.tagIds.map((tagId) => ({ ticketId: id, tagId })))
-			.run();
+		if (normalized.tagIds.length > 0) {
+			tx.insert(ticketTags)
+				.values(normalized.tagIds.map((tagId) => ({ ticketId: id, tagId })))
+				.run();
+		}
 	});
 
 	for (const draft of intervalDrafts) {
@@ -280,9 +287,11 @@ export function createTicket(draft: TicketCreateDraft): TicketWithTags {
 			})
 			.run();
 
-		tx.insert(ticketTags)
-			.values(meta.tagIds.map((tagId) => ({ ticketId: id, tagId })))
-			.run();
+		if (meta.tagIds.length > 0) {
+			tx.insert(ticketTags)
+				.values(meta.tagIds.map((tagId) => ({ ticketId: id, tagId })))
+				.run();
+		}
 	});
 
 	insertInterval({
@@ -331,18 +340,54 @@ export function updateTicket(
 	return updated;
 }
 
-export function softDeleteTicket(id: string): void {
+export function softDeleteTickets(ids: string[]): void {
+	if (ids.length === 0) {
+		return;
+	}
 	const now = nowUtcMs();
 	db.update(tickets)
 		.set({
 			deletedAt: now,
 			updatedAt: now,
 		})
-		.where(and(eq(tickets.id, id), isNull(tickets.deletedAt)))
+		.where(and(inArray(tickets.id, ids), isNull(tickets.deletedAt)))
 		.run();
 }
 
-/** Запрос для useLiveQuery: все неудаленные тикеты (включая бегущие). */
+export function softDeleteTicket(id: string): void {
+	softDeleteTickets([id]);
+}
+
+/** Архивация набора тикетов: скрывает из активного списка, не удаляя данные. */
+export function archiveTickets(ids: string[]): void {
+	if (ids.length === 0) {
+		return;
+	}
+	const now = nowUtcMs();
+	db.update(tickets)
+		.set({
+			archivedAt: now,
+			updatedAt: now,
+		})
+		.where(and(inArray(tickets.id, ids), isNull(tickets.deletedAt)))
+		.run();
+}
+
+export function unarchiveTickets(ids: string[]): void {
+	if (ids.length === 0) {
+		return;
+	}
+	const now = nowUtcMs();
+	db.update(tickets)
+		.set({
+			archivedAt: null,
+			updatedAt: now,
+		})
+		.where(and(inArray(tickets.id, ids), isNull(tickets.deletedAt)))
+		.run();
+}
+
+/** Запрос для useLiveQuery: все неудаленные тикеты (включая архивные; архив фильтрует UI). */
 export function ticketsLiveSelect() {
 	return db
 		.select()
